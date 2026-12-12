@@ -93,6 +93,36 @@ class Notifier(private val ctx: Context) {
 
     fun clearTurn() = nm.cancel(ID_TURN)
 
+    /** After the service turned itself off for an app that blocks accessibility. */
+    fun turnedOff(appLabel: String, canSelfEnable: Boolean) {
+        val text = "So $appLabel can log in. Turn it back on when you're done" +
+            (if (canSelfEnable) "." else ", or hold both volume keys if you set up the shortcut.")
+        val back: PendingIntent = if (canSelfEnable) {
+            PendingIntent.getBroadcast(
+                ctx, 7, Intent(ctx, ControlReceiver::class.java).setAction(ControlReceiver.REENABLE),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } else {
+            PendingIntent.getActivity(
+                ctx, 8,
+                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+        val n = Notification.Builder(ctx, CH_TURN)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle("PhoneAgent is off")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(back)
+            .addAction(Notification.Action.Builder(null, "Turn back on", back).build())
+            .build()
+        nm.notify(ID_OFF, n)
+    }
+
+    fun clearOff() = nm.cancel(ID_OFF)
+
     private fun action(title: String, what: String): Notification.Action {
         val i = Intent(ctx, ControlReceiver::class.java).setAction(what)
         val pi = PendingIntent.getBroadcast(
@@ -113,5 +143,6 @@ class Notifier(private val ctx: Context) {
         const val CH_TURN = "agent_turn"
         const val ID_WORK = 1
         const val ID_TURN = 2
+        const val ID_OFF = 3
     }
 }

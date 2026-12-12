@@ -193,6 +193,15 @@ class MainActivity : Activity(), AgentLog.Listener {
         p.addView(label("Effort (low = faster and cheaper; Gemini: thinking level)")); p.addView(effort)
         p.addView(label("Max steps per task")); p.addView(steps)
         p.addView(shots)
+        val autoOff = CheckBox(this).apply {
+            text = "Turn myself off when IRCTC (or another app that blocks accessibility) opens"
+            isChecked = s.autoOffForBlockers
+        }
+        val extra = EditText(this).apply {
+            setText(s.extraBlockers); hint = "More blocking apps: package names, comma separated"
+        }
+        p.addView(autoOff)
+        p.addView(label("Other apps that block accessibility (optional)")); p.addView(extra)
         p.addView(Button(this).apply {
             text = "Save settings"
             setOnClickListener {
@@ -202,12 +211,25 @@ class MainActivity : Activity(), AgentLog.Listener {
                 showProvider()
                 s.effort = Settings.EFFORTS[effort.selectedItemPosition]
                 s.sendScreenshots = shots.isChecked
+                s.autoOffForBlockers = autoOff.isChecked
+                s.extraBlockers = extra.text.toString()
                 s.maxSteps = steps.text.toString().toIntOrNull() ?: 40
                 Toast.makeText(this@MainActivity, "Saved", Toast.LENGTH_SHORT).show()
                 p.visibility = View.GONE
             }
         })
         p.addView(Button(this).apply { text = "Open Accessibility settings"; setOnClickListener { openA11ySettings() } })
+        p.addView(Button(this).apply {
+            text = "Turn PhoneAgent off now (for a login)"
+            setOnClickListener {
+                val svc = AgentAccessibilityService.instance
+                if (svc == null) Toast.makeText(this@MainActivity, "It's already off.", Toast.LENGTH_SHORT).show()
+                else {
+                    PhoneAgentApp.instance.notifier.turnedOff("your app", Reenable.canWriteSecureSettings(this@MainActivity))
+                    svc.disableSelf()
+                }
+            }
+        })
         return p
     }
 

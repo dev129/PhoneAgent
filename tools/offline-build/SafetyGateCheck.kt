@@ -46,6 +46,7 @@ fun main() {
     check("Send needs approval", SafetyGate.confirmationFor("Send") != null)
     check("Search needs no approval", SafetyGate.confirmationFor("Search") == null)
     geminiChecks()
+    blockerChecks()
     println(if (failures == 0) "ALL PASS" else "$failures FAILED")
     if (failures > 0) System.exit(1)
 }
@@ -87,4 +88,18 @@ private fun geminiChecks() {
     check("gemini: tool result as functionResponse", fr.getString("id") == "c1" && fr.getString("name") == "open_app" &&
         fr.getJSONObject("response").getString("result") == "Opened YouTube")
     check("gemini: safety stop is refusal", g.fromGemini(JSONObject("""{"candidates":[{"finishReason":"SAFETY"}]}""")).getString("stop_reason") == "refusal")
+}
+
+private fun blockerChecks() {
+    check("IRCTC is a known blocker", Blockers.isBlocker("cris.org.in.prs.ima"))
+    check("Chrome is not a blocker", !Blockers.isBlocker("com.android.chrome"))
+    check("extra list parsed", Blockers.parseExtra("com.a.b, bad pkg,com.c.d\nx") == setOf("com.a.b", "com.c.d"))
+    check("extra blocker found", Blockers.isBlocker("com.a.b", setOf("com.a.b")))
+    check("refusal points to website", Blockers.openAppRefusal(Blockers.find("cris.org.in.prs.ima")!!).contains("irctc.co.in"))
+    check("auto-off when idle", Blockers.shouldAutoOff("cris.org.in.prs.ima", emptySet(), true, false))
+    check("no auto-off during a task", !Blockers.shouldAutoOff("cris.org.in.prs.ima", emptySet(), true, true))
+    check("no auto-off when setting off", !Blockers.shouldAutoOff("cris.org.in.prs.ima", emptySet(), false, false))
+    check("re-enable appends service", Reenable.withService("a/b", "x/y") == "a/b:x/y")
+    check("re-enable keeps existing", Reenable.withService("a/b:x/y", "x/y") == "a/b:x/y")
+    check("re-enable from empty", Reenable.withService(null, "x/y") == "x/y")
 }

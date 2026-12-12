@@ -256,7 +256,8 @@ class AgentLoop(
             if (!verdict.sensitive) {
                 lastScreen = screen
                 status("Working · ${screen.appLabel}")
-                return Observation(takeNote() + screen.toPromptText(), image)
+                val blockNote = Blockers.find(screen.pkg, settings.extraBlockerSet)?.let { Blockers.onScreenNote(it) } ?: ""
+                return Observation(takeNote() + blockNote + screen.toPromptText(), image)
             }
 
             // Sensitive: hand off. Nothing from this screen goes to the model.
@@ -325,6 +326,9 @@ class AgentLoop(
             "open_app" -> {
                 val q = input.optString("app_name")
                 val app = svc.findApp(q) ?: return Result("No installed app matches '$q'. Check the name or ask_user.", isError = true)
+                Blockers.find(app.pkg, settings.extraBlockerSet)?.let {
+                    return Result(Blockers.openAppRefusal(it), isError = true)
+                }
                 if (SafetyGate.isHardPackage(app.pkg)) {
                     return Result("Refused: ${app.label} is a banking/payment/password app, which the user operates themselves. Use handoff_to_user if the task needs it.", isError = true)
                 }

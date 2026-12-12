@@ -91,6 +91,18 @@ Soft sensitivity (keyword match) can be overridden with **"Screen is safe"**; pa
 - The agent loop speaks one format (Claude Messages shape). `GeminiClient` converts it: `system` to `systemInstruction`, tools to `functionDeclarations` (JSON-schema keywords Gemini doesn't take are dropped), `tool_use`/`tool_result` to `functionCall`/`functionResponse` (matched by `id`), images to `inlineData`, effort to `thinkingConfig.thinkingLevel`. Responses come back as Claude-shaped blocks; each original Gemini part is kept and replayed verbatim so thought signatures survive (Gemini 3 rejects function-calling turns without them). Finish reasons map to `tool_use` / `end_turn` / `max_tokens` / `refusal`.
 - The safety gate sits before both, so redaction, hand-off and Allow/Deny are identical for each provider. The provider is fixed for the length of a task.
 
+### Apps that block accessibility (v0.3)
+
+`Blockers.kt` keeps a list of apps that refuse to work while an accessibility service is on
+(IRCTC Rail Connect, `cris.org.in.prs.ima`) plus any package names you add in Settings.
+- `open_app` refuses them and tells the model to use the website in Chrome instead.
+- If one is on screen during a task, the observation carries a note saying so.
+- If one comes to the front while no task runs and auto turn-off is on, the service calls
+  `disableSelf()` and posts "Turn back on". That button re-enables the service directly only if
+  WRITE_SECURE_SETTINGS was granted over adb (`Reenable.kt`); otherwise it opens Accessibility settings.
+- The Android accessibility shortcut (hold both volume keys) also toggles the service.
+Untested on a device: whether IRCTC checks for accessibility before our window event fires.
+
 ## 3. Data flow for one step
 
 ```
@@ -135,12 +147,13 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - No background scheduling yet; tasks start from the chat or the assistant box.
 - Phone makers can change the long-press gesture (some Samsung phones map side-key long-press to Bixby; set it under *Advanced features > Side key*).
 
-## 7. Build and test status (v0.2.0)
+## 7. Build and test status (v0.3.0)
 
-- Built here into `dist/PhoneAgent-0.2.0-debug.apk` (same debug key as 0.1.0, so it installs over it) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Android Gradle Plugin build (`./gradlew assembleDebug`) was not run; the Gradle files are standard and should build in Android Studio.
+- Built here into `dist/PhoneAgent-0.3.0-debug.apk`, also committed as `apk/PhoneAgent-0.3.0.apk` (same debug key as 0.1.0 and 0.2.0, so it installs over them) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Android Gradle Plugin build (`./gradlew assembleDebug`) was not run; the Gradle files are standard and should build in Android Studio.
 - Compiled against the Android 14 framework classes (Robolectric `android-all`), which also contain hidden APIs, so a stray hidden-API call would not have failed the build. Calls to API 30+ (screenshots, IME enter, window metrics) are guarded by `SDK_INT` checks.
-- `tools/offline-build/SafetyGateCheck.kt`: 18 plain-JVM checks of the gate (OTP and card masking, secret-field detection, hard and soft screens, no typing into secret fields, approval for Pay / Book / Place order / Send) plus 9 checks of the Gemini format conversion. All pass.
+- `tools/offline-build/SafetyGateCheck.kt`: 18 plain-JVM checks of the gate (OTP and card masking, secret-field detection, hard and soft screens, no typing into secret fields, approval for Pay / Book / Place order / Send) plus 9 checks of the Gemini format conversion and 11 checks of the blocker-app logic (v0.3). All 38 pass.
 - v0.1.0 was installed on a phone by the user; the run stopped at the Claude API with "credit balance is too low", so the agent loop on a device is still unverified. The Gemini path has not been run against the live API (no key on the build machine).
+- v0.2.0 was installed; the user found IRCTC refuses login while the service is on, which v0.3 addresses (untested on a device).
 - **Not tested end to end on a phone.** Accessibility behaviour, gestures, notifications and the assistant box need a real device run.
 
 ## 8. Roadmap

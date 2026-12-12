@@ -14,6 +14,7 @@ class ControlReceiver : BroadcastReceiver() {
             ALLOW -> app.gate.press(UserGate.Answer.ALLOW)
             DENY -> app.gate.press(UserGate.Answer.DENY)
             STOP -> app.agent.stop("Stopped by you")
+            REENABLE -> if (Reenable.turnOn(context)) app.notifier.clearOff()
         }
     }
 
@@ -23,5 +24,6 @@ class ControlReceiver : BroadcastReceiver() {
         const val ALLOW = "com.dev129.phoneagent.ALLOW"
         const val DENY = "com.dev129.phoneagent.DENY"
         const val STOP = "com.dev129.phoneagent.STOP"
+        const val REENABLE = "com.dev129.phoneagent.REENABLE"
     }
 }

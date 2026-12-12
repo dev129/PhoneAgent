@@ -53,6 +53,27 @@ Turning this switch off stops the agent completely, any time.
 
 Picking PhoneAgent replaces Google Assistant / Gemini for that gesture. Switch back from the same setting any time.
 
+## 5b. Apps that block login while PhoneAgent is on (IRCTC)
+
+Some apps, like **IRCTC Rail Connect**, refuse login while any accessibility service is on.
+PhoneAgent 0.3.0 handles this three ways:
+
+1. **Auto turn-off (on by default).** When IRCTC opens and no task is running, PhoneAgent turns
+   itself off and shows a "PhoneAgent is off" notification. Log in, do your thing, then tap
+   **Turn back on** in that notification. You can switch this off, or add more apps
+   (package names), in Settings inside PhoneAgent.
+2. **Volume-key shortcut (recommended).** Settings > Accessibility > PhoneAgent > turn on
+   **PhoneAgent shortcut** and pick "Hold volume keys". Now holding both volume keys for
+   3 seconds turns PhoneAgent on or off from anywhere. (Menu names vary a bit by phone brand.)
+3. **For train bookings the agent uses the IRCTC website** (www.irctc.co.in) in Chrome
+   instead of the app, so the service can stay on. You still log in and pay yourself.
+
+Optional, makes "Turn back on" one tap (needs a computer once): with USB debugging on, run
+```
+adb shell pm grant com.dev129.phoneagent android.permission.WRITE_SECURE_SETTINGS
+```
+Without it, "Turn back on" opens the Accessibility settings page and you flip the switch.
+
 ## 6. What it will and won't do
 
 | Situation | What happens |

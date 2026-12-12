@@ -6,19 +6,28 @@ Logins and payments stay yours: password, OTP, PIN and card fields are hidden fr
 
 ## Install and auto-update (Obtainium)
 
-Every version is published under [Releases](../../releases) as an APK.
+The latest APK always sits in the [`apk/`](apk) folder of this repo (only the newest one is kept).
+Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.3.0.apk
 
-1. Install **Obtainium** (open-source app updater) from its GitHub releases page or F-Droid.
-2. In Obtainium: **Add App**, paste this repo's URL (`https://github.com/dev129/PhoneAgent`), tap **Add**, then **Install**.
-3. When a new release comes out, Obtainium shows the update; one tap installs it over the old version (all releases are signed with the same key).
+One-time setup for one-tap updates:
+
+1. Install **Obtainium** (open-source app updater). It is not on the Play Store: get it from
+   F-Droid or from its GitHub releases page (`ImranR98/Obtainium`).
+2. In Obtainium tap **Add App** and paste this URL:
+   `https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/index.html`
+   It will pick the "HTML" source by itself. Tap **Add**, then **Install**.
+3. Each new version changes the link on that page, so Obtainium shows an update.
+   One tap installs it over the old version (every build is signed with the same key).
 
 Then follow [SETUP.md](SETUP.md) from step 3 (accessibility permission, API key, assistant).
 
 - Install and setup: [SETUP.md](SETUP.md)
 - Design and safety model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Latest APK: see [Releases](../../releases) (not yet tested end to end on a phone)
+- Status: built and unit-checked off-device; not yet tested end to end on a phone.
 
 ## Code map (`app/src/main/java/com/dev129/phoneagent/`)
+
+- `Blockers.kt`, `Reenable.kt`: apps that refuse to work while accessibility is on (IRCTC), auto turn-off and "Turn back on" (v0.3).
 
 | File | Job |
 |---|---|

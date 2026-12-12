@@ -38,6 +38,23 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEventAt = SystemClock.uptimeMillis()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            maybeTurnOffFor(event.packageName?.toString())
+        }
+    }
+
+    /**
+     * Some apps (IRCTC) refuse login while any accessibility service is on. If one comes to the
+     * front while no task is running, turn ourselves off and offer "Turn back on".
+     */
+    private fun maybeTurnOffFor(pkg: String?) {
+        val app = PhoneAgentApp.instance
+        val s = app.settings
+        if (!Blockers.shouldAutoOff(pkg, s.extraBlockerSet, s.autoOffForBlockers, app.agent.running)) return
+        val b = Blockers.find(pkg, s.extraBlockerSet) ?: return
+        app.log.add(AgentLog.Kind.SYSTEM, "${b.label} is open, so PhoneAgent turned itself off for it.")
+        app.notifier.turnedOff(b.label, Reenable.canWriteSecureSettings(this))
+        disableSelf()
     }
 
     override fun onInterrupt() {}

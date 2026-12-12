@@ -41,6 +41,18 @@ class Settings(context: Context) {
         get() = prefs.getInt("max_steps", 40)
         set(v) = prefs.edit().putInt("max_steps", v.coerceIn(5, 150)).apply()
 
+    /** Turn accessibility off by itself when an app that blocks it (like IRCTC) opens. */
+    var autoOffForBlockers: Boolean
+        get() = prefs.getBoolean("auto_off_blockers", true)
+        set(v) = prefs.edit().putBoolean("auto_off_blockers", v).apply()
+
+    /** Extra package names (comma separated) that block accessibility. */
+    var extraBlockers: String
+        get() = prefs.getString("extra_blockers", "") ?: ""
+        set(v) = prefs.edit().putString("extra_blockers", v.trim()).apply()
+
+    val extraBlockerSet: Set<String> get() = Blockers.parseExtra(extraBlockers)
+
     private fun keyName() = if (isGemini) KEY_GEMINI else KEY_CLAUDE
     private fun modelPref() = if (isGemini) "gemini_model" else "model"
     fun defaultModel() = if (isGemini) DEFAULT_GEMINI_MODEL else DEFAULT_MODEL
