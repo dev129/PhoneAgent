@@ -63,6 +63,10 @@ private fun downloadChecks() {
     check("crash log has title and stack", entry.contains("Crash\n") && entry.contains("IllegalStateException: boom") && entry.contains("at "))
     check("crash log ends with a blank line", entry.endsWith("\n\n"))
     check("UI updates at most ~4 a second", ModelSetup.MIN_UI_GAP_MS >= 200)
+    check("exit record: native crash is logged", CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) != null)
+    check("exit record: not responding is logged", CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_ANR) != null)
+    check("exit record: normal exit is not", CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_EXIT_SELF) == null &&
+        CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_USER_REQUESTED) == null)
 }
 
 /** "Couldn't do it" rules: the agent stops cleanly instead of looping, and says why and where. */

@@ -18,8 +18,8 @@ K="${KOTLIN_DIR:?set KOTLIN_DIR}"
 KSTD="$K/kotlin-stdlib-2.1.0.jar"
 KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.0.jar:$K/kotlin-reflect-1.6.10.jar:$K/kotlin-daemon-embeddable-2.1.0.jar:$K/trove4j-1.0.20200330.jar:$K/annotations-13.0.jar:$K/kotlinx-coroutines-core-jvm-1.6.4.jar"
 DX="$(command -v dx || command -v dalvik-exchange)"
-VERSION_NAME="${VERSION_NAME:-0.5.1}"
-VERSION_CODE="${VERSION_CODE:-6}"
+VERSION_NAME="${VERSION_NAME:-0.5.2}"
+VERSION_CODE="${VERSION_CODE:-7}"
 OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
 
 rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}

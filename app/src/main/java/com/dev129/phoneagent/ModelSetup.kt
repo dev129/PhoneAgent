@@ -94,10 +94,7 @@ class ModelSetup(private val app: PhoneAgentApp) {
                 pending = f
                 line = "Starting the download…"; changed()
                 main.post {
-                    if (!DownloadService.start(app)) {
-                        // Android didn't allow the background service; download here instead.
-                        Thread({ runPendingDownload { _, _ -> } }, "PhoneAgent-download").start()
-                    }
+                    if (!DownloadService.start(app)) downloadWithoutService()
                 }
             } catch (e: Throwable) {
                 endWith(e)
@@ -120,6 +117,12 @@ class ModelSetup(private val app: PhoneAgentApp) {
         }
         latch.await(10, TimeUnit.MINUTES)
         return yes
+    }
+
+    /** Android didn't allow the background service; download in a plain thread instead. */
+    fun downloadWithoutService() {
+        if (pending == null) return
+        Thread({ runPendingDownload { _, _ -> } }, "PhoneAgent-download").start()
     }
 
     /** Runs the download you said yes to. Called on a background thread by [DownloadService]. */
@@ -164,7 +167,7 @@ class ModelSetup(private val app: PhoneAgentApp) {
     fun cancel() {
         cancelled = true
         downloader.cancel()
-        line = "Stopping…"; changed()
+        if (downloading) { line = "Stopping…"; changed() }
     }
 
     fun delete() {

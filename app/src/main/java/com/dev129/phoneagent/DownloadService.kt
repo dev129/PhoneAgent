@@ -30,7 +30,8 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Model download", NotificationManager.IMPORTANCE_LOW))
+        try { nm.createNotificationChannel(NotificationChannel(CHANNEL, "Model download", NotificationManager.IMPORTANCE_LOW)) }
+        catch (e: Throwable) { app.crashLog.caught("download notification channel", e) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -40,7 +41,12 @@ class DownloadService : Service() {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else startForeground(ID, n)
         } catch (e: Throwable) {
+            // Without its notification the service would be closed by Android, taking the app with it.
+            // Stop it now and download in a plain thread instead.
             app.crashLog.caught("starting the download notification", e)
+            stopSelf()
+            if (intent?.action != ACTION_CANCEL) app.modelSetup.downloadWithoutService()
+            return START_NOT_STICKY
         }
         if (intent?.action == ACTION_CANCEL) {
             app.modelSetup.cancel()

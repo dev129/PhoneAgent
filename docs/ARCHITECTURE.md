@@ -191,9 +191,16 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - Every error ends the download with a plain message instead of a crash, including out-of-memory.
 - `CrashLog` records uncaught crashes on any thread, caught errors, and freezes (a watchdog notes where the screen thread was stuck for 4 seconds). It keeps stack traces, version and phone model only, never screen or task text. The app shows a card after a crash with Share log.
 
-## 7. Build and test status (v0.5.1)
+## 6c. Crash records from Android (v0.5.2)
 
-- Built here into `dist/PhoneAgent-0.5.1-debug.apk`, also committed as `apk/PhoneAgent-0.5.1.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.0.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+- On start, `CrashLog.recordPastExits()` reads `ActivityManager.getHistoricalProcessExitReasons` (Android 11+) on a background thread and logs each new crash, native crash, ANR (with the start of Android's ANR trace), low-memory kill and start failure once. These are deaths the in-app handler can't see.
+- The red "closed or froze" card now shows only for crashes, freezes and these records; errors the app caught and showed stay in the log without the card.
+- If `startForeground` fails, `DownloadService` stops itself at once and the download runs in a plain thread, so Android doesn't close the app for a service that never showed its notification.
+- Checked: the compiled code uses no Java API newer than Java 8 (compiled again with `-Xjdk-release=1.8`).
+
+## 7. Build and test status (v0.5.2)
+
+- Built here into `dist/PhoneAgent-0.5.2-debug.apk`, also committed as `apk/PhoneAgent-0.5.2.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.1.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
 - `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
 - Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 
