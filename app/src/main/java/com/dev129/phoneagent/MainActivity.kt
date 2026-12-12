@@ -151,7 +151,7 @@ class MainActivity : Activity(), AgentLog.Listener {
             setPadding(0, dp(8), 0, dp(8))
             visibility = View.GONE
         }
-        val names = listOf("Claude (Anthropic)", "Gemini (Google, has a free tier)")
+        val names = listOf("Claude (Anthropic)", "Gemini (Google, has a free tier)", "On this phone (offline, free, slower)")
         val provider = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, names)
             setSelection(Settings.PROVIDERS.indexOf(s.provider).coerceAtLeast(0))
@@ -160,7 +160,13 @@ class MainActivity : Activity(), AgentLog.Listener {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         val model = EditText(this).apply { hint = "Model id" }
+        val keyLabel = label("API key (stored encrypted on this phone)")
+        val modelLabel = label("Model")
+        val localPanel = buildLocalPanel()
         fun showProvider() {
+            val cloud = if (s.isLocal) View.GONE else View.VISIBLE
+            listOf<View>(key, keyLabel, model, modelLabel).forEach { it.visibility = cloud }
+            localPanel.visibility = if (s.isLocal) View.VISIBLE else View.GONE
             key.setText("")
             key.hint = when {
                 s.hasApiKey -> "${s.providerName} API key saved (type to replace)"
@@ -188,8 +194,9 @@ class MainActivity : Activity(), AgentLog.Listener {
             setText(s.maxSteps.toString()); inputType = InputType.TYPE_CLASS_NUMBER; hint = "Max steps per task"
         }
         p.addView(label("AI provider")); p.addView(provider)
-        p.addView(label("API key (stored encrypted on this phone)")); p.addView(key)
-        p.addView(label("Model")); p.addView(model)
+        p.addView(keyLabel); p.addView(key)
+        p.addView(modelLabel); p.addView(model)
+        p.addView(localPanel)
         p.addView(label("Effort (low = faster and cheaper; Gemini: thinking level)")); p.addView(effort)
         p.addView(label("Max steps per task")); p.addView(steps)
         p.addView(shots)
@@ -205,9 +212,11 @@ class MainActivity : Activity(), AgentLog.Listener {
         p.addView(Button(this).apply {
             text = "Save settings"
             setOnClickListener {
-                val k = key.text.toString().trim()
-                if (k.isNotEmpty()) s.apiKey = k
-                s.model = model.text.toString()
+                if (!s.isLocal) {
+                    val k = key.text.toString().trim()
+                    if (k.isNotEmpty()) s.apiKey = k
+                    s.model = model.text.toString()
+                }
                 showProvider()
                 s.effort = Settings.EFFORTS[effort.selectedItemPosition]
                 s.sendScreenshots = shots.isChecked
@@ -232,6 +241,110 @@ class MainActivity : Activity(), AgentLog.Listener {
         })
         return p
     }
+
+    // ------------------------------------------------------------------ on-device model
+
+    private val downloader by lazy { ModelDownloader(this) }
+    @Volatile private var downloading = false
+
+    private fun buildLocalPanel(): LinearLayout {
+        val s = app.settings
+        val engine = app.localEngine
+        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val info = TextView(this).apply { textSize = 13f }
+        val choices = LocalModels.CATALOG.map { it.label } + "Custom (a Hugging Face GGUF repo)"
+        val ids = LocalModels.CATALOG.map { it.id } + LocalModels.CUSTOM_ID
+        val pick = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
+            setSelection(ids.indexOf(s.localModelId).coerceAtLeast(0))
+        }
+        val repo = EditText(this).apply { hint = "owner/repo, e.g. Qwen/Qwen3-4B-GGUF"; setText(s.localCustomRepo) }
+        val mobile = CheckBox(this).apply { text = "Allow download on mobile data"; isChecked = s.localAllowMobileData }
+        val progress = TextView(this).apply { textSize = 13f }
+        val download = Button(this).apply { text = "Download model" }
+        val delete = Button(this).apply { text = "Delete downloaded model" }
+
+        fun refresh() {
+            val ram = engine.totalRamGb
+            val model = s.localModelPath?.let { java.io.File(it) }
+            info.text = buildString {
+                if (!engine.supported) append("This phone can't run the on-device engine (needs 64-bit ARM).\n")
+                append(String.format(java.util.Locale.US, "Phone RAM: %.1f GB. ", ram))
+                append(if (model != null) "Model ready: ${model.name} (${LocalModels.gb(model.length())})." else "No model downloaded yet.")
+                append("\nRuns fully offline after the download. Expect 10 to 60 seconds per step, a warm phone, and more mistakes than Gemini or Claude on long tasks.")
+            }
+            repo.visibility = if (ids[pick.selectedItemPosition] == LocalModels.CUSTOM_ID) View.VISIBLE else View.GONE
+            delete.visibility = if (model != null) View.VISIBLE else View.GONE
+            download.text = if (downloading) "Cancel download" else "Download model"
+        }
+        pick.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                s.localModelId = ids[pos]; refresh()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        mobile.setOnCheckedChangeListener { _, on -> s.localAllowMobileData = on }
+        delete.setOnClickListener {
+            app.localEngine.stopNow()
+            s.localModelPath?.let { java.io.File(it).delete() }
+            downloader.modelsDir.listFiles()?.forEach { it.delete() }
+            s.localModelPath = null
+            refresh()
+        }
+        download.setOnClickListener {
+            if (downloading) { downloader.cancel(); return@setOnClickListener }
+            val id = ids[pick.selectedItemPosition]
+            s.localModelId = id
+            val repos = if (id == LocalModels.CUSTOM_ID) {
+                val r = repo.text.toString().trim()
+                if (!LocalModels.isValidRepo(r)) { toast("Type the repo as owner/name."); return@setOnClickListener }
+                s.localCustomRepo = r; listOf(r)
+            } else LocalModels.byId(id)!!.repos
+            if (!s.localAllowMobileData && !downloader.onUnmeteredNetwork()) {
+                toast("Connect to Wi-Fi first, or tick \"Allow download on mobile data\"."); return@setOnClickListener
+            }
+            downloading = true; refresh()
+            progress.text = "Finding the model file…"
+            Thread {
+                try {
+                    val f = downloader.resolve(repos)
+                    val ok = java.util.concurrent.CountDownLatch(1)
+                    var yes = false
+                    ui.post {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Download ${f.fileName}?")
+                            .setMessage("Size: ${LocalModels.gb(f.size)} from huggingface.co/${f.repo}. It stays on this phone; you can delete it here any time.")
+                            .setPositiveButton("Download") { _, _ -> yes = true; ok.countDown() }
+                            .setNegativeButton("Not now") { _, _ -> ok.countDown() }
+                            .setOnCancelListener { ok.countDown() }
+                            .show()
+                    }
+                    ok.await()
+                    if (!yes) throw java.io.IOException("Download not started.")
+                    val file = downloader.download(f, object : ModelDownloader.Listener {
+                        override fun onStatus(text: String) { ui.post { progress.text = text } }
+                        override fun onProgress(done: Long, total: Long) {
+                            ui.post { progress.text = "${LocalModels.gb(done)} of ${LocalModels.gb(total)} (${done * 100 / maxOf(total, 1)}%)" }
+                        }
+                    })
+                    s.localModelPath = file.absolutePath
+                    ui.post { progress.text = "Model ready. Pick \"On this phone\" and send a task." }
+                } catch (e: Exception) {
+                    ui.post { progress.text = e.message ?: e.javaClass.simpleName }
+                } finally {
+                    downloading = false
+                    ui.post { refresh() }
+                }
+            }.start()
+        }
+        p.addView(label("On-device model")); p.addView(info)
+        p.addView(pick); p.addView(repo); p.addView(mobile)
+        p.addView(download); p.addView(progress); p.addView(delete)
+        refresh()
+        return p
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     private fun label(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(Color.GRAY) }
 

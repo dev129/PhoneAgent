@@ -18,8 +18,8 @@ K="${KOTLIN_DIR:?set KOTLIN_DIR}"
 KSTD="$K/kotlin-stdlib-2.1.0.jar"
 KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.0.jar:$K/kotlin-reflect-1.6.10.jar:$K/kotlin-daemon-embeddable-2.1.0.jar:$K/trove4j-1.0.20200330.jar:$K/annotations-13.0.jar:$K/kotlinx-coroutines-core-jvm-1.6.4.jar"
 DX="$(command -v dx || command -v dalvik-exchange)"
-VERSION_NAME="${VERSION_NAME:-0.3.0}"
-VERSION_CODE="${VERSION_CODE:-3}"
+VERSION_NAME="${VERSION_NAME:-0.4.0}"
+VERSION_CODE="${VERSION_CODE:-4}"
 OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
 
 rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}
@@ -48,6 +48,13 @@ echo "4/6 dex"
 
 echo "5/6 package"
 cp "$B/base.apk" "$B/unsigned.apk"; (cd "$B/dex" && zip -q "$B/unsigned.apk" classes.dex)
+# On-device engine (llama.cpp llama-server, static arm64; see tools/offline-build/build-llama.sh)
+if [ -f "$SRC/jniLibs/arm64-v8a/libllamaserver.so" ]; then
+  rm -rf "$B/lib" && mkdir -p "$B/lib" && cp -r "$SRC/jniLibs/arm64-v8a" "$B/lib/"
+  (cd "$B" && zip -q unsigned.apk lib/arm64-v8a/libllamaserver.so)
+else
+  echo "warning: no on-device engine binary; the 'On this phone' provider will say it isn't supported" >&2
+fi
 zipalign -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 
 echo "6/6 sign (throwaway debug key, kept next to this script)"

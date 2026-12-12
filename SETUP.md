@@ -2,9 +2,11 @@
 
 Takes about 10 minutes. Needs Android 8 or newer (screenshots need Android 11+).
 
-## 1. Get an API key (Gemini or Claude)
+## 1. Pick a brain: Gemini, Claude, or the model on your phone
 
-The app works with either. Gemini has a free tier, Claude needs prepaid credit.
+The app works with any of three. Gemini has a free tier, Claude needs prepaid credit, and the
+on-device model (0.4.0) needs no key and no internet at all; see section 4b. Skip the key steps
+below if you only want the on-device model.
 
 ### Option A: Gemini (free tier)
 
@@ -42,6 +44,39 @@ Turning this switch off stops the agent completely, any time.
    - Gemini default model: `gemini-3.8-flash`. Claude default: `claude-opus-5-5`.
    - Effort `low` (for Gemini this is the thinking level), screenshots off, 40 steps max.
 3. Type a test task: `YouTube kholo aur lofi search karo`, tap **Send**. The app goes to the background and you'll see the agent working, with a "Working on..." notification that has **Stop**.
+
+## 4b. On-device model (offline, free) – new in 0.4.0
+
+PhoneAgent can run a small open model (Qwen3) on the phone itself, using llama.cpp built for
+64-bit ARM. Nothing leaves the phone: the engine listens only on `127.0.0.1` inside the app,
+with a random key each start.
+
+1. **Settings > AI provider > On this phone (offline, free, slower)**.
+2. Pick a model:
+   - **Qwen3 1.7B (default)**: about 1.1 GB download. Works on 6 GB and 8 GB S20 FE.
+   - **Qwen3 4B**: about 2.5 GB. Smarter, about twice as slow, needs the 8 GB model.
+   - **Custom**: any Hugging Face GGUF repo (`owner/name`); the app picks the Q4_K_M file.
+   The screen shows your phone's RAM so you can tell which S20 FE you have.
+3. Connect to **Wi-Fi** and tap **Download model**. The app shows the exact size and asks once
+   more before downloading. It resumes if the connection drops, then checks the file's SHA-256
+   against Hugging Face's own hash. Tick *Allow download on mobile data* if you want that.
+4. **Save**, then send a task as usual. The first task loads the model (10–40 s); it stays loaded
+   for 3 minutes after a task, then unloads to free RAM.
+
+Be ready for this (honest numbers are estimates for a Snapdragon 865, not measured on your phone):
+- **Speed**: the first step reads the whole instructions (~1,700 tokens), roughly 30–60 s. Later
+  steps reuse that and take about 10–25 s each with 1.7B, about twice that with 4B. The log prints
+  each step's time and tokens/s, so you'll see real numbers.
+- **Heat and battery**: all eight cores run at full speed while it thinks. The phone gets warm on
+  long tasks, and Samsung may slow it down when hot.
+- **Smarts**: a 1.7B model handles short jobs ("open YouTube and search lofi", "open Chrome and go
+  to irctc.co.in") but often loses the thread on long multi-step jobs, taps the wrong thing or gives
+  up. Gemini or Claude are much better for bookings. If it stops without finishing, the app says so
+  instead of claiming "Done".
+- **Screenshots** are never sent to the on-device model (it reads screen text only).
+- Same safety rules as the cloud models: secret fields hidden, bank/UPI apps blocked, login and
+  payment screens handed to you, Allow/Deny before final taps.
+- Delete the model from the same Settings screen to get the space back.
 
 ## 5. Make it your long-press home assistant
 
@@ -85,9 +120,11 @@ Without it, "Turn back on" opens the Accessibility settings page and you flip th
 | Pay / Book / Place order / Send / Delete / Post / Call buttons | It asks **Allow / Deny** first. No answer in 5 minutes = Deny. |
 | OTPs on screen or in notifications | Masked before anything is sent; screenshots are skipped while a code is showing. |
 
-Screen text goes only to the provider you picked (Claude API or Gemini API), with your key, after the same redaction for both. The app has no server of its own.
+Screen text goes only to the provider you picked (Claude API or Gemini API), with your key, after the same redaction for both. With the on-device model, nothing leaves the phone. The app has no server of its own.
 
 ## 7. Cost
+
+**On this phone:** free; costs battery and heat instead (section 4b). The one-time model download is 1.1 GB (or 2.5 GB for 4B).
 
 **Gemini:** free within the free tier's limits (Google's pricing page lists `gemini-3.8-flash` as free of charge on the free tier, Dec 2026). The log shows token counts after each task.
 
@@ -97,6 +134,7 @@ Screen text goes only to the provider you picked (Claude API or Gemini API), wit
 
 - **Android Studio**: open the `android-agent` folder, let it sync, press Run. No extra libraries.
 - **Command line, no Android SDK**: `tools/offline-build/build.sh` (instructions at the top of the script). This is how the included APK was built.
+- **On-device engine**: `tools/offline-build/build-llama.sh` rebuilds `app/src/main/jniLibs/arm64-v8a/libllamaserver.so` from llama.cpp (MIT licence, see `third_party/llama.cpp-LICENSE`).
 
 ## If something goes wrong
 

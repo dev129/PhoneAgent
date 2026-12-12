@@ -7,7 +7,7 @@ Logins and payments stay yours: password, OTP, PIN and card fields are hidden fr
 ## Install and auto-update (Obtainium)
 
 The latest APK always sits in the [`apk/`](apk) folder of this repo (only the newest one is kept).
-Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.3.0.apk
+Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.4.0.apk
 
 One-time setup for one-tap updates:
 
@@ -27,6 +27,7 @@ Then follow [SETUP.md](SETUP.md) from step 3 (accessibility permission, API key,
 
 ## Code map (`app/src/main/java/com/dev129/phoneagent/`)
 
+- `LocalModels.kt`, `ModelDownloader.kt`, `LocalServer.kt`, `LocalEngine.kt`, `LocalClient.kt`: the on-device model (v0.4): model catalog and download from Hugging Face, starting llama.cpp's server inside the app, and converting to its OpenAI-style chat API.
 - `Blockers.kt`, `Reenable.kt`: apps that refuse to work while accessibility is on (IRCTC), auto turn-off and "Turn back on" (v0.3).
 
 | File | Job |

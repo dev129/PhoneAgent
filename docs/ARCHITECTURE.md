@@ -91,6 +91,29 @@ Soft sensitivity (keyword match) can be overridden with **"Screen is safe"**; pa
 - The agent loop speaks one format (Claude Messages shape). `GeminiClient` converts it: `system` to `systemInstruction`, tools to `functionDeclarations` (JSON-schema keywords Gemini doesn't take are dropped), `tool_use`/`tool_result` to `functionCall`/`functionResponse` (matched by `id`), images to `inlineData`, effort to `thinkingConfig.thinkingLevel`. Responses come back as Claude-shaped blocks; each original Gemini part is kept and replayed verbatim so thought signatures survive (Gemini 3 rejects function-calling turns without them). Finish reasons map to `tool_use` / `end_turn` / `max_tokens` / `refusal`.
 - The safety gate sits before both, so redaction, hand-off and Allow/Deny are identical for each provider. The provider is fixed for the length of a task.
 
+### On-device model (v0.4)
+
+- Engine: llama.cpp `llama-server` (commit e3473aa), built as one static arm64 musl binary with zig
+  (`-mcpu=cortex_a76`: dotprod + fp16, tuned for the S20 FE's Snapdragon 865) and shipped as
+  `lib/arm64-v8a/libllamaserver.so` with `extractNativeLibs=true`, so Android installs it executable
+  in `nativeLibraryDir` (apps can't exec from their data dir on Android 10+).
+- `LocalServer` starts it as a child process: `--host 127.0.0.1`, a free port, a fresh random key in
+  an owner-only `--api-key-file`, `--jinja` (the model's own chat template with tool calling),
+  `-np 1`, 4 threads on 8-core phones, context 8192 (6144 under 7 GB RAM). It polls `/health`,
+  keeps the last 200 log lines for errors, and `LocalEngine` stops it 3 minutes after a task.
+- `LocalClient` implements `LlmClient`: Claude-shaped request in, OpenAI chat out
+  (`tool_use` -> `tool_calls`, `tool_result` -> `role: tool`), images dropped, only the last two
+  screens sent in full (older ones become one line, to keep prompts short on a phone CPU),
+  `tool_choice: required`, `max_tokens 400`, temperature 0.2, `cache_prompt` so the long system
+  prompt is computed once, and Qwen3 thinking off (`enable_thinking: false`). One nudge if the
+  model answers in prose. The agent loop treats a stop without a tool call as not finished.
+- Models: Qwen3 1.7B (default) or 4B, or any `owner/name` GGUF repo. `ModelDownloader` lists the
+  repo through the Hugging Face API, picks Q4_K_M (then other 4–8-bit quants; never split or
+  mmproj files), checks free space, downloads over unmetered networks unless allowed, resumes with
+  `Range`, and accepts the file only if the GGUF magic and the SHA-256 from Hugging Face's LFS
+  metadata match.
+- Same SafetyGate, tools and hand-offs as the cloud providers.
+
 ### Apps that block accessibility (v0.3)
 
 `Blockers.kt` keeps a list of apps that refuse to work while an accessibility service is on
@@ -147,13 +170,14 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - No background scheduling yet; tasks start from the chat or the assistant box.
 - Phone makers can change the long-press gesture (some Samsung phones map side-key long-press to Bixby; set it under *Advanced features > Side key*).
 
-## 7. Build and test status (v0.3.0)
+## 7. Build and test status (v0.4.0)
 
-- Built here into `dist/PhoneAgent-0.3.0-debug.apk`, also committed as `apk/PhoneAgent-0.3.0.apk` (same debug key as 0.1.0 and 0.2.0, so it installs over them) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Android Gradle Plugin build (`./gradlew assembleDebug`) was not run; the Gradle files are standard and should build in Android Studio.
+- Built here into `dist/PhoneAgent-0.4.0-debug.apk`, also committed as `apk/PhoneAgent-0.4.0.apk` (same debug key as every earlier version, so it installs over them; the APK now holds arm64 code only, which every recent phone has) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Android Gradle Plugin build (`./gradlew assembleDebug`) was not run; the Gradle files are standard and should build in Android Studio.
 - Compiled against the Android 14 framework classes (Robolectric `android-all`), which also contain hidden APIs, so a stray hidden-API call would not have failed the build. Calls to API 30+ (screenshots, IME enter, window metrics) are guarded by `SDK_INT` checks.
-- `tools/offline-build/SafetyGateCheck.kt`: 18 plain-JVM checks of the gate (OTP and card masking, secret-field detection, hard and soft screens, no typing into secret fields, approval for Pay / Book / Place order / Send) plus 9 checks of the Gemini format conversion and 11 checks of the blocker-app logic (v0.3). All 38 pass.
+- `tools/offline-build/SafetyGateCheck.kt`: 18 plain-JVM checks of the gate (OTP and card masking, secret-field detection, hard and soft screens, no typing into secret fields, approval for Pay / Book / Place order / Send) plus 9 checks of the Gemini format conversion and 11 checks of the blocker-app logic (v0.3). Plus 25 checks of the on-device model code (quant picking, repo names, RAM sizing, request/response conversion and trimming, GGUF and SHA-256 checks) and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model through `LocalServer` and `LocalClient` (start on loopback, key required, Claude-shaped reply, prompt cache reused, clean stop). All 69 pass. A real Qwen3 model could not be downloaded on the build machine, so answer quality and speed on the phone are not measured.
 - v0.1.0 was installed on a phone by the user; the run stopped at the Claude API with "credit balance is too low", so the agent loop on a device is still unverified. The Gemini path has not been run against the live API (no key on the build machine).
 - v0.2.0 was installed; the user found IRCTC refuses login while the service is on, which v0.3 addresses (untested on a device).
+- v0.4: not yet run on a phone. Open risks: whether Samsung's build lets the app run the engine binary (it should: this is how Termux works), real speed and heat, and how often a 1.7B model completes multi-step tasks.
 - **Not tested end to end on a phone.** Accessibility behaviour, gestures, notifications and the assistant box need a real device run.
 
 ## 8. Roadmap
@@ -162,4 +186,4 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 |---|---|
 | 0.2 | Biometric unlock before each task; per-app allowlist; task history. |
 | 0.3 | Remote trigger (send tasks from Telegram or a desktop page to the phone). |
-| 0.4 | Reusable "recipes" (saved multi-step routines), on-device small model for screen pre-filtering. |
+| 0.4 | Done: on-device model provider (llama.cpp + Qwen3). Next: reusable "recipes" (saved multi-step routines). |

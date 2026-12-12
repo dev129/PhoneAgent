@@ -15,6 +15,8 @@ class PhoneAgentApp : Application() {
         private set
     lateinit var agent: AgentLoop
         private set
+    lateinit var localEngine: LocalEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -23,7 +25,8 @@ class PhoneAgentApp : Application() {
         log = AgentLog()
         notifier = Notifier(this)
         gate = UserGate(notifier, log)
-        agent = AgentLoop(this, settings, log, gate, notifier)
+        localEngine = LocalEngine(this, settings)
+        agent = AgentLoop(this, settings, log, gate, notifier, localEngine)
     }
 
     companion object {

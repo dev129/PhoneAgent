@@ -8,20 +8,43 @@ class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val secure = SecureStore(context)
 
-    /** "claude" or "gemini". */
+    /** "claude", "gemini" or "local" (model running on this phone). */
     var provider: String
-        get() = prefs.getString("provider", PROVIDER_CLAUDE) ?: PROVIDER_CLAUDE
-        set(v) = prefs.edit().putString("provider", if (v == PROVIDER_GEMINI) PROVIDER_GEMINI else PROVIDER_CLAUDE).apply()
+        get() = prefs.getString("provider", PROVIDER_GEMINI) ?: PROVIDER_GEMINI
+        set(v) = prefs.edit().putString("provider", if (v in PROVIDERS) v else PROVIDER_CLAUDE).apply()
 
     val isGemini: Boolean get() = provider == PROVIDER_GEMINI
-    val providerName: String get() = if (isGemini) "Gemini" else "Claude"
+    val isLocal: Boolean get() = provider == PROVIDER_LOCAL
+    val isClaude: Boolean get() = provider == PROVIDER_CLAUDE
+    val providerName: String get() = when (provider) { PROVIDER_GEMINI -> "Gemini"; PROVIDER_LOCAL -> "on-device model"; else -> "Claude" }
+
+    /** Which on-device model (LocalModels id, or "custom"). */
+    var localModelId: String
+        get() = prefs.getString("local_model_id", LocalModels.DEFAULT_ID) ?: LocalModels.DEFAULT_ID
+        set(v) = prefs.edit().putString("local_model_id", v).apply()
+
+    /** Hugging Face repo for a custom model, e.g. "Qwen/Qwen3-4B-GGUF". */
+    var localCustomRepo: String
+        get() = prefs.getString("local_custom_repo", "") ?: ""
+        set(v) = prefs.edit().putString("local_custom_repo", v.trim()).apply()
+
+    /** Downloaded model file, or null. */
+    var localModelPath: String?
+        get() = prefs.getString("local_model_path", null)?.takeIf { java.io.File(it).isFile }
+        set(v) = prefs.edit().putString("local_model_path", v).apply()
+
+    /** Allow the model download on mobile data (off = Wi-Fi only). */
+    var localAllowMobileData: Boolean
+        get() = prefs.getBoolean("local_mobile_data", false)
+        set(v) = prefs.edit().putBoolean("local_mobile_data", v).apply()
 
     /** Key for the selected provider. Each provider keeps its own key. */
     var apiKey: String?
         get() = secure.get(keyName())
         set(v) = secure.put(keyName(), v?.trim())
 
-    val hasApiKey: Boolean get() = secure.has(keyName())
+    /** For the on-device model: true once a model is downloaded (no key needed). */
+    val hasApiKey: Boolean get() = if (isLocal) localModelPath != null else secure.has(keyName())
 
     /** Model for the selected provider. */
     var model: String
@@ -60,7 +83,8 @@ class Settings(context: Context) {
     companion object {
         const val PROVIDER_CLAUDE = "claude"
         const val PROVIDER_GEMINI = "gemini"
-        val PROVIDERS = listOf(PROVIDER_CLAUDE, PROVIDER_GEMINI)
+        const val PROVIDER_LOCAL = "local"
+        val PROVIDERS = listOf(PROVIDER_CLAUDE, PROVIDER_GEMINI, PROVIDER_LOCAL)
         const val DEFAULT_MODEL = "claude-opus-5-5"
         /** On the Gemini API free tier (checked on Google's pricing page, Dec 2026). */
         const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"

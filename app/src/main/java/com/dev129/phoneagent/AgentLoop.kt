@@ -19,6 +19,7 @@ class AgentLoop(
     private val log: AgentLog,
     private val gate: UserGate,
     private val notifier: Notifier,
+    private val engine: LocalEngine,
 ) {
     private class Stopped(msg: String) : Exception(msg)
 
@@ -27,6 +28,7 @@ class AgentLoop(
     private val executor = Executors.newSingleThreadExecutor()
     private val claude = ClaudeClient { settings.apiKey }
     private val gemini = GeminiClient({ settings.apiKey }, { settings.model }, { settings.effort })
+    private val local = LocalClient({ engine.endpoint { stopReason != null } })
     /** Picked when a task starts, from the provider chosen in Settings. */
     @Volatile private var client: LlmClient = claude
 
@@ -84,8 +86,14 @@ class AgentLoop(
         repeatCount = 0
         inTokens = 0; outTokens = 0; cacheReadTokens = 0; cacheWriteTokens = 0
         try {
-            client = if (settings.isGemini) gemini else claude
-            if (!settings.hasApiKey) throw Stopped("Add your ${settings.providerName} API key in Settings first.")
+            client = when {
+                settings.isLocal -> local
+                settings.isGemini -> gemini
+                else -> claude
+            }
+            if (!settings.hasApiKey) throw Stopped(
+                if (settings.isLocal) "Download the on-device model first: Settings > On this phone."
+                else "Add your ${settings.providerName} API key in Settings first.")
             if (AgentAccessibilityService.instance == null) {
                 throw Stopped("Turn on PhoneAgent in Settings > Accessibility first.")
             }
@@ -111,10 +119,13 @@ class AgentLoop(
             val maxSteps = settings.maxSteps
             for (step in 1..maxSteps) {
                 checkStop()
-                status("Thinking · step $step/$maxSteps")
+                status(if (settings.isLocal && step == 1) "Loading the on-device model · step 1/$maxSteps"
+                       else "Thinking · step $step/$maxSteps")
+                val t0 = System.currentTimeMillis()
                 val resp = client.createMessage(requestBody(messages))
                 checkStop()
                 trackUsage(resp)
+                if (settings.isLocal) logLocalSpeed(resp, System.currentTimeMillis() - t0)
 
                 val content = sanitizeForReplay(resp.optJSONArray("content") ?: JSONArray())
                 messages.put(JSONObject().put("role", "assistant").put("content", content))
@@ -132,7 +143,12 @@ class AgentLoop(
                         return
                     }
                     "end_turn" -> {
-                        finishTask(lastText(content).ifEmpty { "Done." }, true)
+                        if (settings.isLocal && content.let { c -> (0 until c.length()).none { c.getJSONObject(it).optString("type") == "tool_use" } }) {
+                            // Small models sometimes just stop talking; don't report that as success.
+                            finishTask(lastText(content).ifEmpty { "The on-device model stopped without finishing the task." }, false)
+                        } else {
+                            finishTask(lastText(content).ifEmpty { "Done." }, true)
+                        }
                         return
                     }
                     "max_tokens" -> {
@@ -174,10 +190,12 @@ class AgentLoop(
             log.add(AgentLog.Kind.SYSTEM, s.message ?: "Stopped")
             notifier.done(s.message ?: "Stopped")
         } catch (e: ApiException) {
-            val badKey = e.status == 401 || e.status == 403 ||
+            val badKey = !settings.isLocal && e.status == 401 || e.status == 403 ||
                 (e.status == 400 && (e.message ?: "").contains("API key", ignoreCase = true))
             val msg = when {
                 badKey -> "The ${settings.providerName} API key was rejected (${e.status}). Check it in Settings."
+                settings.isLocal && e.status == 0 -> "On-device model: ${e.message ?: "engine error"}"
+                settings.isLocal -> "On-device model error ${e.status}: ${e.message}"
                 e.status == 0 -> e.message ?: "API error"
                 else -> "${settings.providerName} API error ${e.status} (${e.type}): ${e.message}"
             }
@@ -189,6 +207,7 @@ class AgentLoop(
             notifier.done(msg)
         } finally {
             logUsage()
+            if (settings.isLocal) engine.scheduleIdleStop()
             running = false
             log.status("Idle")
         }
@@ -242,7 +261,7 @@ class AgentLoop(
             }
 
             var image: String? = null
-            if (!verdict.sensitive && settings.sendScreenshots && !svc.systemWindowsShowCodes()) {
+            if (!verdict.sensitive && settings.sendScreenshots && !settings.isLocal && !svc.systemWindowsShowCodes()) {
                 when (val shot = svc.screenshot()) {
                     is AgentAccessibilityService.Shot.Ok -> image = shot.base64Jpeg
                     is AgentAccessibilityService.Shot.Secure -> {
@@ -486,10 +505,18 @@ class AgentLoop(
         cacheWriteTokens += u.optLong("cache_creation_input_tokens")
     }
 
+    private fun logLocalSpeed(resp: JSONObject, ms: Long) {
+        val t = resp.optJSONObject("_timings") ?: return
+        val pp = t.optDouble("prompt_per_second", Double.NaN)
+        val tg = t.optDouble("predicted_per_second", Double.NaN)
+        log.add(AgentLog.Kind.SYSTEM, String.format(Locale.US,
+            "On-device step took %.0f s (reading %.0f tokens/s, writing %.1f tokens/s).", ms / 1000.0, pp, tg))
+    }
+
     private fun logUsage() {
         if (inTokens + outTokens + cacheReadTokens + cacheWriteTokens == 0L) return
         var line = "Tokens: $inTokens in, $cacheReadTokens cached, $cacheWriteTokens cache-write, $outTokens out."
-        if (!settings.isGemini && settings.model == Settings.DEFAULT_MODEL) {
+        if (settings.isClaude && settings.model == Settings.DEFAULT_MODEL) {
             // Claude Opus 5.5 list prices per million tokens: $4 in, $20 out, $0.20 cache read, 1.25x input for 5-min cache writes.
             val usd = (inTokens * 4.0 + outTokens * 20.0 + cacheReadTokens * 0.20 + cacheWriteTokens * 5.0) / 1_000_000
             line += " About $" + String.format(Locale.US, "%.3f", usd) + "."
