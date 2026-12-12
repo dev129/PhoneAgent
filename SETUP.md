@@ -12,7 +12,7 @@ key the old version had saved.
 ## 2. Install the APK
 
 1. Easiest: install it through Obtainium (see the README), which also gives one-tap updates. Or
-   download `apk/PhoneAgent-0.5.2.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
+   download `apk/PhoneAgent-0.5.3.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
    - Already have an older version? Install over it; your accessibility switch and model stay.
 2. Open it. Android asks to allow installs from that app (Files / Drive / Chrome): allow it.
 3. Play Protect may say the app is from an unknown developer. Tap **More details > Install anyway**. (It is a debug build signed with a throwaway key, so this warning is expected.)
@@ -150,5 +150,7 @@ Free. The one-time model download is 1.1 GB (or 2.5 GB for 4B); after that it co
 0.5.0 closed when you tapped Download, because the Wi-Fi check was missing a permission. 0.5.1 fixes that, and the download now runs in the background with a notification, so you can leave the app while it downloads.
 
 0.5.2: if the app still closes, open it again. It now reads Android's own record of why it closed (including native crashes and "not responding"), shows a red card, and Share log sends that record. A small error the app handled no longer shows the red card.
+
+0.5.3 fixes the real cause of the Download error in 0.5.2 (`NoSuchMethodError: ... LambdaMetafactory.metafactory`): the build now turns every Java 8 lambda into a plain class that Android can run.
 
 If PhoneAgent ever closes or freezes, open it again: a red card says so, with **Share log**. The log has only error details, the app version and your phone model, nothing you typed. You can also find it in Settings > About > Share crash log.
