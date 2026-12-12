@@ -46,11 +46,23 @@ fun main() {
     check("Send needs approval", SafetyGate.confirmationFor("Send") != null)
     check("Search needs no approval", SafetyGate.confirmationFor("Search") == null)
     giveUpChecks()
+    downloadChecks()
     blockerChecks()
     localChecks()
     liveLocalCheck()
     println(if (failures == 0) "ALL PASS" else "$failures FAILED")
     if (failures > 0) System.exit(1)
+}
+
+/** 0.5.1: model download fixes that don't need a phone. */
+private fun downloadChecks() {
+    check("space: fresh 1.1 GB needs 1.4 GB", ModelDownloader.spaceNeeded(1_100_000_000L, 0L) == 1_400_000_000L)
+    check("space: resume counts what's already there", ModelDownloader.spaceNeeded(1_100_000_000L, 1_000_000_000L) == 400_000_000L)
+    check("space: never negative", ModelDownloader.spaceNeeded(100L, 500L) == 300_000_000L)
+    val entry = CrashLog.format("2026-12-12 21:30:00 +0530", "PhoneAgent 0.5.1 · samsung SM-G781B", "Crash", CrashLog.stack(IllegalStateException("boom")))
+    check("crash log has title and stack", entry.contains("Crash\n") && entry.contains("IllegalStateException: boom") && entry.contains("at "))
+    check("crash log ends with a blank line", entry.endsWith("\n\n"))
+    check("UI updates at most ~4 a second", ModelSetup.MIN_UI_GAP_MS >= 200)
 }
 
 /** "Couldn't do it" rules: the agent stops cleanly instead of looping, and says why and where. */

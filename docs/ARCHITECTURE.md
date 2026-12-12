@@ -184,9 +184,16 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - No background scheduling yet; tasks start from the chat or the assistant box.
 - Phone makers can change the long-press gesture (some Samsung phones map side-key long-press to Bixby; set it under *Advanced features > Side key*).
 
-## 7. Build and test status (v0.5.0)
+## 6b. Model download and crash log (v0.5.1)
 
-- Built here into `dist/PhoneAgent-0.5.0-debug.apk`, also committed as `apk/PhoneAgent-0.5.0.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.4.0.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+- 0.5.0 crashed on Download: `ConnectivityManager.getActiveNetwork()` needs `ACCESS_NETWORK_STATE`, which the manifest didn't declare, and the Wi-Fi check ran on the screen thread. 0.5.1 declares it, and `build.sh` now fails if a permission the code needs is missing.
+- The download runs in `DownloadService`, a `dataSync` foreground service with a progress notification (Cancel button), a partial wake lock and a Wi-Fi lock. It streams to a `.part` file, resumes with HTTP Range, checks free space before asking you, and checks the SHA-256 at the end. Finding the file and the dialog happen on background threads; the screen only gets coalesced updates (at most about 4 a second).
+- Every error ends the download with a plain message instead of a crash, including out-of-memory.
+- `CrashLog` records uncaught crashes on any thread, caught errors, and freezes (a watchdog notes where the screen thread was stuck for 4 seconds). It keeps stack traces, version and phone model only, never screen or task text. The app shows a card after a crash with Share log.
+
+## 7. Build and test status (v0.5.1)
+
+- Built here into `dist/PhoneAgent-0.5.1-debug.apk`, also committed as `apk/PhoneAgent-0.5.1.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.0.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
 - `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
 - Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 

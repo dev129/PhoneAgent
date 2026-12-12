@@ -27,10 +27,14 @@ class ModelDownloader(private val ctx: Context) {
 
     val modelsDir: File get() = File(ctx.filesDir, "models").apply { mkdirs() }
 
-    fun onUnmeteredNetwork(): Boolean {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    /** True on Wi-Fi (or any unmetered network). Never throws: an unknown network counts as metered. */
+    fun onUnmeteredNetwork(): Boolean = try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    } catch (e: Exception) {
+        PhoneAgentApp.instance.crashLog.caught("Wi-Fi check", e)
+        false
     }
 
     /** Asks Hugging Face which file to fetch. Runs on a background thread. */
@@ -47,15 +51,23 @@ class ModelDownloader(private val ctx: Context) {
         throw IOException("Couldn't find the model file: ${lastErr?.message}")
     }
 
+    /** Throws a plain message if the phone doesn't have room for [f] (plus 300 MB to spare). */
+    fun checkSpace(f: LocalModels.FileChoice) {
+        val target = File(modelsDir, f.fileName)
+        if (target.isFile && target.length() == f.size) return
+        val part = File(modelsDir, f.fileName + ".part")
+        val need = spaceNeeded(f.size, if (part.exists()) part.length() else 0L)
+        val free = modelsDir.usableSpace
+        if (free < need) throw IOException("Not enough storage: the model needs ${LocalModels.gb(need)} free and the phone has ${LocalModels.gb(free)}. Free up space and tap Download again.")
+    }
+
     /** Downloads [f] into the models folder and returns the finished file. */
     fun download(f: LocalModels.FileChoice, listener: Listener): File {
         cancelled = false
         val target = File(modelsDir, f.fileName)
         if (target.isFile && target.length() == f.size) return target
         val part = File(modelsDir, f.fileName + ".part")
-        val free = modelsDir.usableSpace
-        val need = f.size - (if (part.exists()) part.length() else 0L) + 300_000_000L
-        if (free < need) throw IOException("Not enough storage: need ${LocalModels.gb(need)}, have ${LocalModels.gb(free)} free.")
+        checkSpace(f)
 
         var attempt = 0
         while (part.length() < f.size) {
@@ -121,6 +133,9 @@ class ModelDownloader(private val ctx: Context) {
     }
 
     companion object {
+        /** Bytes still to fetch plus 300 MB, so the phone isn't left completely full. */
+        fun spaceNeeded(size: Long, have: Long): Long = maxOf(0L, size - have) + 300_000_000L
+
         fun isGguf(f: File): Boolean = try {
             f.inputStream().use { val b = ByteArray(4); it.read(b) == 4 && String(b, Charsets.US_ASCII) == "GGUF" }
         } catch (e: IOException) { false }

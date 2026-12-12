@@ -12,7 +12,7 @@ key the old version had saved.
 ## 2. Install the APK
 
 1. Easiest: install it through Obtainium (see the README), which also gives one-tap updates. Or
-   download `apk/PhoneAgent-0.5.0.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
+   download `apk/PhoneAgent-0.5.1.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
    - Already have an older version? Install over it; your accessibility switch and model stay.
 2. Open it. Android asks to allow installs from that app (Files / Drive / Chrome): allow it.
 3. Play Protect may say the app is from an unknown developer. Tap **More details > Install anyway**. (It is a debug build signed with a throwaway key, so this warning is expected.)
@@ -144,3 +144,9 @@ Free. The one-time model download is 1.1 GB (or 2.5 GB for 4B); after that it co
 - It keeps saying "Could not read the screen": that app draws its own screen (games, some banking-style apps), so the agent can't read it. Do that one by hand.
 - "Couldn't find the model file" or the download stops: check Wi-Fi and tap **Download** again; it resumes.
 - Stuck or doing something odd: tap **Stop** in the notification, or turn off the accessibility switch.
+
+## If the app closes or freezes
+
+0.5.0 closed when you tapped Download, because the Wi-Fi check was missing a permission. 0.5.1 fixes that, and the download now runs in the background with a notification, so you can leave the app while it downloads.
+
+If PhoneAgent ever closes or freezes, open it again: a red card says so, with **Share log**. The log has only error details, the app version and your phone model, nothing you typed. You can also find it in Settings > About > Share crash log.

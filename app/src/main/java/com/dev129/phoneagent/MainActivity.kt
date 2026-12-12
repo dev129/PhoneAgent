@@ -48,6 +48,7 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
     private lateinit var statusText: TextView
     private lateinit var setupCard: LinearLayout
     private lateinit var gateCard: LinearLayout
+    private lateinit var crashCard: LinearLayout
     private lateinit var gateText: TextView
     private lateinit var gateButtons: LinearLayout
     private lateinit var emptyState: View
@@ -96,7 +97,15 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
         app.modelSetup.addListener(this)
         onStatus(app.log.status)
         onModelState()
+        crashCard.visibility = if (app.crashLog.hasNew()) View.VISIBLE else View.GONE
         handler.post(poll)
+    }
+
+    private fun shareCrashLog() {
+        app.crashLog.markSeen()
+        crashCard.visibility = View.GONE
+        if (app.crashLog.text().isBlank()) { toast("No crashes logged."); return }
+        try { startActivity(app.crashLog.shareIntent()) } catch (e: Exception) { toast("Couldn't open the share menu.") }
     }
 
     override fun onPause() {
@@ -136,6 +145,16 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
         root.addView(top)
 
         // Setup card, then the "your turn" card
+        crashCard = ui.card(ui.surface, stroke = ui.error)
+        crashCard.addView(ui.text("PhoneAgent closed or froze last time", 15f, ui.error, bold = true))
+        crashCard.addView(ui.muted("Sorry about that. The log has only error details and your phone model, nothing you typed. Share it with me so I can fix it."), ui.lp(top = 4))
+        val crashActions = ui.row()
+        crashActions.addView(ui.button("Share log", Ui.Style.FILLED) { shareCrashLog() })
+        crashActions.addView(ui.button("Dismiss", Ui.Style.TEXT) { app.crashLog.markSeen(); crashCard.visibility = View.GONE },
+            ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
+        crashCard.addView(crashActions, ui.lp(top = 10))
+        crashCard.visibility = View.GONE
+        root.addView(crashCard, ui.lp(top = 4, bottom = 8, start = 16, end = 16))
         setupCard = ui.card(ui.surface, stroke = ui.outline)
         root.addView(setupCard, ui.lp(top = 4, bottom = 8, start = 16, end = 16))
         gateCard = ui.card(ui.warnContainer)
@@ -335,12 +354,14 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
 
     private fun startDownload() {
         app.modelSetup.start { f, answer ->
+            // The screen may have closed while the file was being found; then just don't start.
+            if (isFinishing || isDestroyed) { answer(false); return@start }
             AlertDialog.Builder(this)
                 .setTitle("Download the AI model?")
-                .setMessage("${f.fileName}\n${LocalModels.gb(f.size)} from huggingface.co/${f.repo}.\n\nIt stays on this phone. You can delete it in Settings any time.")
+                .setMessage("${f.fileName}\n${LocalModels.gb(f.size)} from huggingface.co/${f.repo}.\n\nIt downloads in the background with a notification, so you can leave the app. It stays on this phone, and you can delete it in Settings any time.")
                 .setPositiveButton("Download") { _, _ -> answer(true) }
                 .setNegativeButton("Not now") { _, _ -> answer(false) }
-                .setOnCancelListener { answer(false) }
+                .setOnDismissListener { answer(false) } // only the first answer counts
                 .show()
         }
     }
@@ -363,7 +384,6 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
     }
 
     override fun onModelState() {
-        lastSetupKey = ""
         if (onSettings) refreshModelCard?.invoke() else refreshSetupCard()
         refreshStatusDot()
     }
@@ -618,6 +638,7 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
         about.addView(ui.text("PhoneAgent $version", 15f, ui.text, bold = true))
         about.addView(ui.muted("Everything runs on this phone. The only internet use is downloading the model from huggingface.co. Passwords, OTPs and card numbers are hidden from the model, and payment and bank screens are handed to you."),
             ui.lp(top = 4))
+        about.addView(ui.button("Share crash log", Ui.Style.OUTLINED) { shareCrashLog() }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 12))
         return root
     }
 

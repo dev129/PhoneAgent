@@ -7,7 +7,7 @@ Logins and payments stay yours: password, OTP, PIN and card fields are hidden fr
 ## Install and auto-update (Obtainium)
 
 The latest APK always sits in the [`apk/`](apk) folder of this repo (the previous one stays for one more version so old links keep working).
-Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.5.0.apk
+Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.5.1.apk
 
 One-time setup for one-tap updates:
 
@@ -44,6 +44,8 @@ Then follow [SETUP.md](SETUP.md) from step 3 (accessibility permission, model do
 | `Ui.kt` | Small Material 3 style kit in code: colors for light/dark, buttons, cards, max-width column |
 | `ModelSetup.kt` | Model download state shared by the setup card and settings |
 | `AssistActivity.kt` | Long-press home assistant box (type or voice) |
+| `DownloadService.kt` | Runs the model download in the background with a progress notification |
+| `CrashLog.kt` | Logs crashes and screen freezes; Settings > About > Share crash log |
 | `Settings.kt` | Preferences (and removes keys saved by versions before 0.5.0) |
 
 No third-party libraries: only the Android framework, `HttpURLConnection` and `org.json`.

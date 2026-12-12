@@ -18,8 +18,8 @@ K="${KOTLIN_DIR:?set KOTLIN_DIR}"
 KSTD="$K/kotlin-stdlib-2.1.0.jar"
 KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.0.jar:$K/kotlin-reflect-1.6.10.jar:$K/kotlin-daemon-embeddable-2.1.0.jar:$K/trove4j-1.0.20200330.jar:$K/annotations-13.0.jar:$K/kotlinx-coroutines-core-jvm-1.6.4.jar"
 DX="$(command -v dx || command -v dalvik-exchange)"
-VERSION_NAME="${VERSION_NAME:-0.5.0}"
-VERSION_CODE="${VERSION_CODE:-5}"
+VERSION_NAME="${VERSION_NAME:-0.5.1}"
+VERSION_CODE="${VERSION_CODE:-6}"
 OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
 
 rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}
@@ -30,6 +30,14 @@ sed 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<ma
 aapt2 compile --dir "$SRC/res" -o "$B/res/res.zip"
 aapt2 link -I "$AJ" --manifest "$B/AndroidManifest.xml" -o "$B/base.apk" --java "$B/gen" \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$B/res/res.zip"
+
+# Permissions the code needs at run time; a missing one is a crash on the phone, not a build error.
+for perm in INTERNET ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC WAKE_LOCK; do
+  grep -q "android.permission.$perm\"" "$SRC/AndroidManifest.xml" || { echo "manifest is missing $perm" >&2; exit 1; }
+done
+grep -q 'android:name=".DownloadService"' "$SRC/AndroidManifest.xml" && grep -q 'foregroundServiceType="dataSync"' "$SRC/AndroidManifest.xml" \
+  || { echo "manifest is missing the DownloadService with foregroundServiceType=dataSync" >&2; exit 1; }
+echo "manifest permissions ok"
 
 echo "2/6 kotlin"
 java -Xmx3g -cp "$KCP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \

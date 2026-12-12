@@ -19,10 +19,13 @@ class PhoneAgentApp : Application() {
         private set
     lateinit var modelSetup: ModelSetup
         private set
+    lateinit var crashLog: CrashLog
+        private set
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        crashLog = CrashLog(this).also { it.install() }
         settings = Settings(this)
         log = AgentLog()
         notifier = Notifier(this)
