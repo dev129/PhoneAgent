@@ -1,0 +1,62 @@
+package com.dev129.phoneagent
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+
+/** One numbered element the model can act on. [label] is already redacted. */
+class UiElement(
+    val id: Int,
+    val role: String,
+    val label: String,
+    val flags: List<String>,
+    val bounds: Rect,
+    val node: AccessibilityNodeInfo,
+    val editable: Boolean,
+    val clickable: Boolean,
+    val scrollable: Boolean,
+    val isPassword: Boolean,
+    val isSecretField: Boolean,
+) {
+    fun describe(): String {
+        val f = if (flags.isEmpty()) "" else " " + flags.joinToString(" ")
+        val l = if (label.isEmpty()) "" else " \"$label\""
+        return "[$id] $role$l$f (${bounds.centerX()},${bounds.centerY()})"
+    }
+}
+
+/**
+ * A snapshot of the active window.
+ * [rawText] is unredacted and stays on the device: it is used only for classification.
+ */
+class Screen(
+    val pkg: String,
+    val appLabel: String,
+    val elements: List<UiElement>,
+    val rawText: String,
+    val hasPasswordField: Boolean,
+    val hasSecretField: Boolean,
+    val hasEditable: Boolean,
+    val keyboardVisible: Boolean,
+    val width: Int,
+    val height: Int,
+    val truncated: Boolean,
+    var secureWindow: Boolean = false,
+) {
+    fun element(id: Int): UiElement? = elements.firstOrNull { it.id == id }
+
+    /** Elements whose bounds contain the point, smallest first. */
+    fun elementsAt(x: Int, y: Int): List<UiElement> =
+        elements.filter { it.bounds.contains(x, y) }.sortedBy { it.bounds.width() * it.bounds.height() }
+
+    /** The redacted text the model sees. */
+    fun toPromptText(): String = buildString {
+        append("<screen app=\"").append(appLabel).append("\" package=\"").append(pkg)
+            .append("\" size=\"").append(width).append('x').append(height).append("\"")
+        if (keyboardVisible) append(" keyboard=\"open\"")
+        append(">\n")
+        if (elements.isEmpty()) append("(no readable elements; try read_screen again, scroll, or tap_xy)\n")
+        elements.forEach { append(it.describe()).append('\n') }
+        if (truncated) append("(more elements not shown; scroll to see more)\n")
+        append("</screen>")
+    }
+}

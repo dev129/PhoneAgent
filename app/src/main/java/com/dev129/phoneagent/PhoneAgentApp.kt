@@ -1,0 +1,33 @@
+package com.dev129.phoneagent
+
+import android.app.Application
+
+/** Process-wide singletons. The AccessibilityService keeps this process alive while it is enabled. */
+class PhoneAgentApp : Application() {
+
+    lateinit var settings: Settings
+        private set
+    lateinit var log: AgentLog
+        private set
+    lateinit var gate: UserGate
+        private set
+    lateinit var notifier: Notifier
+        private set
+    lateinit var agent: AgentLoop
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        settings = Settings(this)
+        log = AgentLog()
+        notifier = Notifier(this)
+        gate = UserGate(notifier, log)
+        agent = AgentLoop(this, settings, log, gate, notifier)
+    }
+
+    companion object {
+        lateinit var instance: PhoneAgentApp
+            private set
+    }
+}

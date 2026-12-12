@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Builds a debug APK without the Android SDK or Android Gradle Plugin.
+# Used where Google's Maven (dl.google.com) is unreachable. With Android Studio, use ./gradlew assembleDebug instead.
+#
+# Needs: Java 17+, aapt2, zipalign, apksigner, dx (Debian/Ubuntu: apt install aapt zipalign apksigner dalvik-exchange)
+# and these jars (Maven Central), paths given as env vars:
+#   ANDROID_ALL  org.robolectric:android-all:14-robolectric-10818077 (framework classes + resources.arsc)
+#   KOTLIN_DIR   kotlin-compiler-embeddable 2.1.0 + kotlin-stdlib 2.1.0, kotlin-script-runtime 2.1.0,
+#                kotlin-reflect 1.6.10, kotlin-daemon-embeddable 2.1.0, trove4j 1.0.20200330,
+#                annotations 13.0, kotlinx-coroutines-core-jvm 1.6.4
+# Note: android-all also contains hidden framework APIs, so this build would not catch a call to one.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="$ROOT/app/src/main"
+B="${BUILD_DIR:-/tmp/phoneagent-build}"
+AJ="${ANDROID_ALL:?set ANDROID_ALL}"
+K="${KOTLIN_DIR:?set KOTLIN_DIR}"
+KSTD="$K/kotlin-stdlib-2.1.0.jar"
+KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.0.jar:$K/kotlin-reflect-1.6.10.jar:$K/kotlin-daemon-embeddable-2.1.0.jar:$K/trove4j-1.0.20200330.jar:$K/annotations-13.0.jar:$K/kotlinx-coroutines-core-jvm-1.6.4.jar"
+DX="$(command -v dx || command -v dalvik-exchange)"
+VERSION_NAME="${VERSION_NAME:-0.2.0}"
+VERSION_CODE="${VERSION_CODE:-2}"
+OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
+
+rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}
+
+echo "1/6 resources"
+sed 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dev129.phoneagent">#' \
+  "$SRC/AndroidManifest.xml" > "$B/AndroidManifest.xml"
+aapt2 compile --dir "$SRC/res" -o "$B/res/res.zip"
+aapt2 link -I "$AJ" --manifest "$B/AndroidManifest.xml" -o "$B/base.apk" --java "$B/gen" \
+  --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$B/res/res.zip"
+
+echo "2/6 kotlin"
+java -Xmx3g -cp "$KCP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
+  -classpath "$AJ:$KSTD" -jvm-target 1.8 -Xlambdas=class -Xsam-conversions=class -Xstring-concat=inline \
+  -Xno-param-assertions -Xno-call-assertions -d "$B/classes" "$SRC/java" "$B/gen"
+javac --release 8 -nowarn -cp "$AJ" -d "$B/classes" "$B"/gen/com/dev129/phoneagent/R.java
+
+echo "3/6 safety gate checks"
+java -cp "$KCP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
+  -classpath "$AJ:$KSTD:$B/classes" -jvm-target 1.8 -d "$B/test" "$ROOT/tools/offline-build/SafetyGateCheck.kt"
+java -cp "$B/test:$B/classes:$KSTD:$AJ" com.dev129.phoneagent.SafetyGateCheckKt
+
+echo "4/6 dex"
+(cd "$B/std" && unzip -qo "$KSTD" && rm -rf META-INF/versions)
+"$DX" --dex --min-sdk-version=26 --output="$B/dex/classes.dex" "$B/classes" "$B/std"
+
+echo "5/6 package"
+cp "$B/base.apk" "$B/unsigned.apk"; (cd "$B/dex" && zip -q "$B/unsigned.apk" classes.dex)
+zipalign -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
+
+echo "6/6 sign (throwaway debug key, kept next to this script)"
+KS="$ROOT/tools/offline-build/debug.keystore"
+[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias phoneagentdebug \
+  -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PhoneAgent Debug"
+mkdir -p "$ROOT/dist"
+apksigner sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --ks-key-alias phoneagentdebug \
+  --min-sdk-version 26 --v4-signing-enabled false --out "$OUT" "$B/aligned.apk"
+apksigner verify "$OUT" && sha256sum "$OUT"
