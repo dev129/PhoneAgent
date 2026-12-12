@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PhoneAgent</string>
-    <string name="a11y_description">PhoneAgent reads the screen and taps and types for the tasks you give it in the PhoneAgent app. Password, OTP, PIN and card fields are hidden from it, banking and payment screens are handed back to you, and it asks you before paying, sending, booking or deleting anything. Screen content goes only to the Claude API with your own key.</string>
+    <string name="a11y_description">PhoneAgent reads the screen and taps and types for the tasks you give it in the PhoneAgent app. Password, OTP, PIN and card fields are hidden from it, banking and payment screens are handed back to you, and it asks you before paying, sending, booking or deleting anything. Everything runs on this phone with an AI model you download once: screen content never leaves the phone.</string>
 </resources>

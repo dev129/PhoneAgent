@@ -2,9 +2,9 @@ package com.dev129.phoneagent
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -12,433 +12,640 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings as SysSettings
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.TextUtils
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.CheckBox
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
-/** Chat + settings, built in code (no layout XML, no AndroidX). */
-class MainActivity : Activity(), AgentLog.Listener {
+/**
+ * The app's two screens, built in code (no layout XML, no AndroidX):
+ *  - chat: what you asked, what the agent did (a collapsible step list), and a clear result card
+ *  - settings: the AI model, limits and accessibility
+ * Colors follow light/dark mode and the content sits in a centered column on wide screens.
+ */
+class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
 
     private val app get() = PhoneAgentApp.instance
-    private val ui = Handler(Looper.getMainLooper())
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var ui: Ui
+    private lateinit var frame: FrameLayout
+    private var onSettings = false
 
-    private lateinit var statusView: TextView
-    private lateinit var a11yView: TextView
-    private lateinit var banner: LinearLayout
-    private lateinit var bannerText: TextView
-    private lateinit var bContinue: Button
-    private lateinit var bSafe: Button
-    private lateinit var bAllow: Button
-    private lateinit var bDeny: Button
-    private lateinit var logView: TextView
-    private lateinit var logScroll: ScrollView
+    // chat screen
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var setupCard: LinearLayout
+    private lateinit var gateCard: LinearLayout
+    private lateinit var gateText: TextView
+    private lateinit var gateButtons: LinearLayout
+    private lateinit var emptyState: View
+    private lateinit var messages: LinearLayout
+    private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private lateinit var settingsPanel: LinearLayout
+    private lateinit var sendButton: ImageView
+    private var steps: StepsGroup? = null
+    private var lastGate: UserGate.WaitKind? = null
+    private var lastGatePrompt: String? = null
+    private var lastSetupKey = ""
+
+    // settings screen (built when opened)
+    private var refreshModelCard: (() -> Unit)? = null
+    private var settingsSave: (() -> Unit)? = null
 
     private val poll = object : Runnable {
         override fun run() {
-            refreshBanner()
-            refreshA11y()
-            ui.postDelayed(this, 500)
+            refreshLive()
+            handler.postDelayed(this, 500)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(buildUi())
+        ui = Ui(this)
+        frame = FrameLayout(this)
+        frame.addView(MaxWidthFrame.wrap(this, ui, buildChat()))
+        setContentView(frame)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        app.log.all().forEach { appendEntry(it) }
-        if (!app.settings.hasApiKey) settingsPanel.visibility = View.VISIBLE
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        app.log.all().forEach { addEntry(it, scrollDown = false) }
+        scrollToEnd()
+        if (savedInstanceState?.getBoolean("settings") == true) openSettings()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putBoolean("settings", onSettings)
     }
 
     override fun onResume() {
         super.onResume()
         app.log.addListener(this)
-        statusView.text = app.log.status
-        ui.post(poll)
+        app.modelSetup.addListener(this)
+        onStatus(app.log.status)
+        onModelState()
+        handler.post(poll)
     }
 
     override fun onPause() {
         app.log.removeListener(this)
-        ui.removeCallbacks(poll)
+        app.modelSetup.removeListener(this)
+        handler.removeCallbacks(poll)
+        settingsSave?.invoke()
         super.onPause()
     }
 
-    // ------------------------------------------------------------------ UI
+    @Deprecated("Framework callback")
+    override fun onBackPressed() {
+        if (onSettings) closeSettings() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    // ================================================================== chat screen
 
-    private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+    private fun buildChat(): View {
+        val root = ui.column()
+
+        // Top bar: name, live status, settings
+        val top = ui.row().apply { setPadding(ui.dp(20), ui.dp(14), ui.dp(8), ui.dp(10)) }
+        val titles = ui.column()
+        titles.addView(ui.title("PhoneAgent"))
+        val st = ui.row()
+        statusDot = ui.dot(ui.textMuted)
+        st.addView(statusDot)
+        statusText = ui.muted("Idle").apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(ui.dp(8), 0, 0, 0)
         }
+        st.addView(statusText, ui.lp(0, WRAP_CONTENT, weight = 1f))
+        st.setPadding(0, ui.dp(2), 0, 0)
+        titles.addView(st)
+        top.addView(titles, ui.lp(0, WRAP_CONTENT, weight = 1f))
+        top.addView(ui.iconButton(R.drawable.ic_settings, "Settings", ui.textMuted) { openSettings() })
+        root.addView(top)
 
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(TextView(this).apply {
-            text = "PhoneAgent"; textSize = 20f; setTypeface(typeface, Typeface.BOLD)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(Button(this).apply {
-            text = "Settings"
-            setOnClickListener {
-                settingsPanel.visibility = if (settingsPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            }
-        })
-        root.addView(header)
+        // Setup card, then the "your turn" card
+        setupCard = ui.card(ui.surface, stroke = ui.outline)
+        root.addView(setupCard, ui.lp(top = 4, bottom = 8, start = 16, end = 16))
+        gateCard = ui.card(ui.warnContainer)
+        gateText = ui.text("", 15f, ui.text)
+        gateCard.addView(ui.text("Your turn", 13f, ui.warn, bold = true), ui.lp(bottom = 4))
+        gateCard.addView(gateText)
+        gateButtons = ui.row(Gravity.END or Gravity.CENTER_VERTICAL)
+        gateCard.addView(gateButtons, ui.lp(top = 12))
+        gateCard.visibility = View.GONE
+        root.addView(gateCard, ui.lp(top = 4, bottom = 8, start = 16, end = 16))
 
-        a11yView = TextView(this).apply { textSize = 13f; setOnClickListener { openA11ySettings() } }
-        root.addView(a11yView)
-        statusView = TextView(this).apply { textSize = 13f; setTextColor(Color.GRAY) }
-        root.addView(statusView)
-
-        settingsPanel = buildSettings()
-        root.addView(settingsPanel)
-
-        banner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#FFF3CD"))
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            visibility = View.GONE
+        // Messages, with a friendly empty state
+        val body = FrameLayout(this)
+        messages = ui.column(16, 8)
+        scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(messages, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        bannerText = TextView(this).apply { setTextColor(Color.BLACK); textSize = 15f }
-        banner.addView(bannerText)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bContinue = smallButton("Continue") { answer(UserGate.Answer.CONTINUE) }
-        bSafe = smallButton("Screen is safe") { answer(UserGate.Answer.SAFE_OVERRIDE) }
-        bAllow = smallButton("Allow") { answer(UserGate.Answer.ALLOW) }
-        bDeny = smallButton("Deny") { answer(UserGate.Answer.DENY) }
-        listOf(bContinue, bSafe, bAllow, bDeny).forEach { row.addView(it) }
-        banner.addView(row)
-        root.addView(banner)
+        body.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        emptyState = buildEmptyState()
+        body.addView(ScrollView(this).apply { addView(emptyState) },
+            FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        root.addView(body, ui.lp(h = 0, weight = 1f))
 
-        logView = TextView(this).apply { textSize = 14f; setTextIsSelectable(true) }
-        logScroll = ScrollView(this).apply { addView(logView) }
-        root.addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // Input bar
+        val bar = ui.row().apply { setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(12)) }
         input = EditText(this).apply {
-            hint = "Task, e.g. open YouTube and search lofi"
+            hint = HINT_TASK
+            textSize = 16f
+            setTextColor(ui.text); setHintTextColor(ui.textMuted)
+            background = ui.rounded(ui.surfaceHigh, 24)
+            setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(12))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            maxLines = 4
+            maxLines = 5
+            imeOptions = EditorInfo.IME_ACTION_SEND
         }
-        bottom.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bottom.addView(Button(this).apply { text = "Send"; setOnClickListener { send() } })
-        bottom.addView(Button(this).apply {
-            text = "Stop"; setOnClickListener { app.agent.stop("Stopped by you") }
-        })
-        root.addView(bottom)
+        bar.addView(input, ui.lp(0, WRAP_CONTENT, weight = 1f, end = 8))
+        sendButton = ui.iconButton(R.drawable.ic_send, "Send", ui.onPrimary, ui.primary, 48) { onSendOrStop() }
+        bar.addView(sendButton)
+        root.addView(bar)
         return root
     }
 
-    private fun buildSettings(): LinearLayout {
-        val s = app.settings
-        val p = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-            visibility = View.GONE
+    private fun buildEmptyState(): LinearLayout {
+        val c = ui.column(24, 24).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        c.addView(ui.text("Kya karna hai?", 24f, ui.text, bold = true).apply { gravity = Gravity.CENTER })
+        c.addView(ui.muted("Type a task. I'll open the app, read the screen, tap and type. Logins and payments stay with you.", 14f)
+            .apply { gravity = Gravity.CENTER }, ui.lp(top = 6, bottom = 18))
+        EXAMPLES.forEach { ex ->
+            c.addView(ui.chip(ex) { input.setText(ex); input.setSelection(ex.length); input.requestFocus() },
+                ui.lp(WRAP_CONTENT, WRAP_CONTENT, bottom = 8))
         }
-        val names = listOf("Claude (Anthropic)", "Gemini (Google, has a free tier)", "On this phone (offline, free, slower)")
-        val provider = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, names)
-            setSelection(Settings.PROVIDERS.indexOf(s.provider).coerceAtLeast(0))
-        }
-        val key = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val model = EditText(this).apply { hint = "Model id" }
-        val keyLabel = label("API key (stored encrypted on this phone)")
-        val modelLabel = label("Model")
-        val localPanel = buildLocalPanel()
-        fun showProvider() {
-            val cloud = if (s.isLocal) View.GONE else View.VISIBLE
-            listOf<View>(key, keyLabel, model, modelLabel).forEach { it.visibility = cloud }
-            localPanel.visibility = if (s.isLocal) View.VISIBLE else View.GONE
-            key.setText("")
-            key.hint = when {
-                s.hasApiKey -> "${s.providerName} API key saved (type to replace)"
-                s.isGemini -> "Gemini API key (from aistudio.google.com)"
-                else -> "Claude API key (sk-ant-...)"
-            }
-            model.setText(s.model)
-        }
-        showProvider()
-        provider.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                val chosen = Settings.PROVIDERS[pos]
-                if (chosen != s.provider) { s.provider = chosen; showProvider() }
-            }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-        }
-        val effort = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Settings.EFFORTS)
-            setSelection(Settings.EFFORTS.indexOf(s.effort).coerceAtLeast(0))
-        }
-        val shots = CheckBox(this).apply {
-            text = "Send screenshots too (Android 11+, more tokens)"; isChecked = s.sendScreenshots
-        }
-        val steps = EditText(this).apply {
-            setText(s.maxSteps.toString()); inputType = InputType.TYPE_CLASS_NUMBER; hint = "Max steps per task"
-        }
-        p.addView(label("AI provider")); p.addView(provider)
-        p.addView(keyLabel); p.addView(key)
-        p.addView(modelLabel); p.addView(model)
-        p.addView(localPanel)
-        p.addView(label("Effort (low = faster and cheaper; Gemini: thinking level)")); p.addView(effort)
-        p.addView(label("Max steps per task")); p.addView(steps)
-        p.addView(shots)
-        val autoOff = CheckBox(this).apply {
-            text = "Turn myself off when IRCTC (or another app that blocks accessibility) opens"
-            isChecked = s.autoOffForBlockers
-        }
-        val extra = EditText(this).apply {
-            setText(s.extraBlockers); hint = "More blocking apps: package names, comma separated"
-        }
-        p.addView(autoOff)
-        p.addView(label("Other apps that block accessibility (optional)")); p.addView(extra)
-        p.addView(Button(this).apply {
-            text = "Save settings"
-            setOnClickListener {
-                if (!s.isLocal) {
-                    val k = key.text.toString().trim()
-                    if (k.isNotEmpty()) s.apiKey = k
-                    s.model = model.text.toString()
-                }
-                showProvider()
-                s.effort = Settings.EFFORTS[effort.selectedItemPosition]
-                s.sendScreenshots = shots.isChecked
-                s.autoOffForBlockers = autoOff.isChecked
-                s.extraBlockers = extra.text.toString()
-                s.maxSteps = steps.text.toString().toIntOrNull() ?: 40
-                Toast.makeText(this@MainActivity, "Saved", Toast.LENGTH_SHORT).show()
-                p.visibility = View.GONE
-            }
-        })
-        p.addView(Button(this).apply { text = "Open Accessibility settings"; setOnClickListener { openA11ySettings() } })
-        p.addView(Button(this).apply {
-            text = "Turn PhoneAgent off now (for a login)"
-            setOnClickListener {
-                val svc = AgentAccessibilityService.instance
-                if (svc == null) Toast.makeText(this@MainActivity, "It's already off.", Toast.LENGTH_SHORT).show()
-                else {
-                    PhoneAgentApp.instance.notifier.turnedOff("your app", Reenable.canWriteSecureSettings(this@MainActivity))
-                    svc.disableSelf()
-                }
-            }
-        })
-        return p
+        return c
     }
 
-    // ------------------------------------------------------------------ on-device model
-
-    private val downloader by lazy { ModelDownloader(this) }
-    @Volatile private var downloading = false
-
-    private fun buildLocalPanel(): LinearLayout {
-        val s = app.settings
-        val engine = app.localEngine
-        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val info = TextView(this).apply { textSize = 13f }
-        val choices = LocalModels.CATALOG.map { it.label } + "Custom (a Hugging Face GGUF repo)"
-        val ids = LocalModels.CATALOG.map { it.id } + LocalModels.CUSTOM_ID
-        val pick = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
-            setSelection(ids.indexOf(s.localModelId).coerceAtLeast(0))
-        }
-        val repo = EditText(this).apply { hint = "owner/repo, e.g. Qwen/Qwen3-4B-GGUF"; setText(s.localCustomRepo) }
-        val mobile = CheckBox(this).apply { text = "Allow download on mobile data"; isChecked = s.localAllowMobileData }
-        val progress = TextView(this).apply { textSize = 13f }
-        val download = Button(this).apply { text = "Download model" }
-        val delete = Button(this).apply { text = "Delete downloaded model" }
-
-        fun refresh() {
-            val ram = engine.totalRamGb
-            val model = s.localModelPath?.let { java.io.File(it) }
-            info.text = buildString {
-                if (!engine.supported) append("This phone can't run the on-device engine (needs 64-bit ARM).\n")
-                append(String.format(java.util.Locale.US, "Phone RAM: %.1f GB. ", ram))
-                append(if (model != null) "Model ready: ${model.name} (${LocalModels.gb(model.length())})." else "No model downloaded yet.")
-                append("\nRuns fully offline after the download. Expect 10 to 60 seconds per step, a warm phone, and more mistakes than Gemini or Claude on long tasks.")
+    private fun refreshSetupCard() {
+        val ms = app.modelSetup
+        val modelOk = ms.ready
+        val a11yOk = AgentAccessibilityService.instance != null
+        val key = "$modelOk|$a11yOk|${ms.downloading}|${ms.failed}|${ms.line}|${ms.fraction}"
+        if (key == lastSetupKey) return
+        lastSetupKey = key
+        setupCard.removeAllViews()
+        if (modelOk && a11yOk) { setupCard.visibility = View.GONE; return }
+        setupCard.visibility = View.VISIBLE
+        setupCard.addView(ui.text("Set up in 2 steps", 17f, ui.text, bold = true), ui.lp(bottom = 12))
+        setupCard.addView(setupStep(1, "Download the AI model", "About 1.1 GB, once. Works offline after that.", modelOk) { col ->
+            if (ms.downloading) {
+                val p = ui.progress()
+                if (ms.fraction >= 0) p.progress = (ms.fraction * 1000).toInt() else p.isIndeterminate = true
+                col.addView(p, ui.lp(top = 10))
+                val r = ui.row()
+                r.addView(ui.muted(ms.line), ui.lp(0, WRAP_CONTENT, weight = 1f))
+                r.addView(ui.button("Cancel", Ui.Style.TEXT) { ms.cancel() })
+                col.addView(r, ui.lp(top = 4))
+            } else {
+                if (ms.failed || ms.line.startsWith("Download cancelled")) col.addView(ui.text(ms.line, 13f, if (ms.failed) ui.error else ui.textMuted), ui.lp(top = 6))
+                col.addView(ui.button("Download", Ui.Style.FILLED) { startDownload() }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 10))
             }
-            repo.visibility = if (ids[pick.selectedItemPosition] == LocalModels.CUSTOM_ID) View.VISIBLE else View.GONE
-            delete.visibility = if (model != null) View.VISIBLE else View.GONE
-            download.text = if (downloading) "Cancel download" else "Download model"
-        }
-        pick.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                s.localModelId = ids[pos]; refresh()
-            }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-        }
-        mobile.setOnCheckedChangeListener { _, on -> s.localAllowMobileData = on }
-        delete.setOnClickListener {
-            app.localEngine.stopNow()
-            s.localModelPath?.let { java.io.File(it).delete() }
-            downloader.modelsDir.listFiles()?.forEach { it.delete() }
-            s.localModelPath = null
-            refresh()
-        }
-        download.setOnClickListener {
-            if (downloading) { downloader.cancel(); return@setOnClickListener }
-            val id = ids[pick.selectedItemPosition]
-            s.localModelId = id
-            val repos = if (id == LocalModels.CUSTOM_ID) {
-                val r = repo.text.toString().trim()
-                if (!LocalModels.isValidRepo(r)) { toast("Type the repo as owner/name."); return@setOnClickListener }
-                s.localCustomRepo = r; listOf(r)
-            } else LocalModels.byId(id)!!.repos
-            if (!s.localAllowMobileData && !downloader.onUnmeteredNetwork()) {
-                toast("Connect to Wi-Fi first, or tick \"Allow download on mobile data\"."); return@setOnClickListener
-            }
-            downloading = true; refresh()
-            progress.text = "Finding the model file…"
-            Thread {
-                try {
-                    val f = downloader.resolve(repos)
-                    val ok = java.util.concurrent.CountDownLatch(1)
-                    var yes = false
-                    ui.post {
-                        android.app.AlertDialog.Builder(this)
-                            .setTitle("Download ${f.fileName}?")
-                            .setMessage("Size: ${LocalModels.gb(f.size)} from huggingface.co/${f.repo}. It stays on this phone; you can delete it here any time.")
-                            .setPositiveButton("Download") { _, _ -> yes = true; ok.countDown() }
-                            .setNegativeButton("Not now") { _, _ -> ok.countDown() }
-                            .setOnCancelListener { ok.countDown() }
-                            .show()
-                    }
-                    ok.await()
-                    if (!yes) throw java.io.IOException("Download not started.")
-                    val file = downloader.download(f, object : ModelDownloader.Listener {
-                        override fun onStatus(text: String) { ui.post { progress.text = text } }
-                        override fun onProgress(done: Long, total: Long) {
-                            ui.post { progress.text = "${LocalModels.gb(done)} of ${LocalModels.gb(total)} (${done * 100 / maxOf(total, 1)}%)" }
-                        }
-                    })
-                    s.localModelPath = file.absolutePath
-                    ui.post { progress.text = "Model ready. Pick \"On this phone\" and send a task." }
-                } catch (e: Exception) {
-                    ui.post { progress.text = e.message ?: e.javaClass.simpleName }
-                } finally {
-                    downloading = false
-                    ui.post { refresh() }
-                }
-            }.start()
-        }
-        p.addView(label("On-device model")); p.addView(info)
-        p.addView(pick); p.addView(repo); p.addView(mobile)
-        p.addView(download); p.addView(progress); p.addView(delete)
-        refresh()
-        return p
+        })
+        setupCard.addView(setupStep(2, "Turn on PhoneAgent in Accessibility", "Lets it read the screen and tap for you.", a11yOk) { col ->
+            col.addView(ui.button("Open settings", if (modelOk) Ui.Style.FILLED else Ui.Style.TONAL) { openA11ySettings() },
+                ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 10))
+        }, ui.lp(top = 14))
     }
 
-    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+    private fun setupStep(n: Int, title: String, sub: String, done: Boolean, extra: (LinearLayout) -> Unit): View {
+        val r = ui.row(Gravity.TOP)
+        val badge = ui.text(if (done) "✓" else n.toString(), 14f, if (done) ui.onPrimary else ui.onPrimaryContainer, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(if (done) ui.success else ui.primaryContainer, 14)
+        }
+        r.addView(badge, LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)))
+        val col = ui.column()
+        col.addView(ui.text(title, 15f, if (done) ui.textMuted else ui.text, bold = !done))
+        if (!done) { col.addView(ui.muted(sub)); extra(col) }
+        r.addView(col, ui.lp(0, WRAP_CONTENT, weight = 1f, start = 12))
+        return r
+    }
 
-    private fun label(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(Color.GRAY) }
+    // ------------------------------------------------------------------ live state
 
-    private fun smallButton(t: String, onClick: () -> Unit) = Button(this).apply {
-        text = t; textSize = 12f; setOnClickListener { onClick() }
+    private fun refreshLive() {
+        refreshGate()
+        refreshStatusDot()
+        refreshSendButton()
+        if (onSettings) refreshModelCard?.invoke() else refreshSetupCard()
+    }
+
+    private fun refreshStatusDot() {
+        val g = app.gate.waiting
+        val color = when {
+            g != UserGate.WaitKind.NONE -> ui.warn
+            app.agent.running -> ui.primary
+            AgentAccessibilityService.instance == null || !app.modelSetup.ready -> ui.error
+            else -> ui.success
+        }
+        statusDot.background = ui.rounded(color, 4)
+        if (!app.agent.running && g == UserGate.WaitKind.NONE) {
+            statusText.text = when {
+                !app.modelSetup.ready -> "AI model not downloaded"
+                AgentAccessibilityService.instance == null -> "Accessibility is off"
+                else -> "Ready · runs on this phone"
+            }
+        }
+    }
+
+    private fun refreshSendButton() {
+        val stopMode = app.agent.running && app.gate.waiting != UserGate.WaitKind.ASK && input.text.isBlank()
+        sendButton.setImageResource(if (stopMode) R.drawable.ic_stop else R.drawable.ic_send)
+        sendButton.contentDescription = if (stopMode) "Stop" else "Send"
+        sendButton.background = ui.ripple(ui.rounded(if (stopMode) ui.error else ui.primary, 24), 24)
+        sendButton.setColorFilter(if (stopMode && ui.dark) ui.bg else ui.onPrimary)
+        input.hint = when {
+            app.gate.waiting == UserGate.WaitKind.ASK -> "Reply to the agent"
+            app.agent.running -> "Working… tap ■ to stop"
+            else -> HINT_TASK
+        }
+    }
+
+    private fun refreshGate() {
+        val g = app.gate
+        if (g.waiting == lastGate && g.waitingPrompt == lastGatePrompt) return
+        lastGate = g.waiting; lastGatePrompt = g.waitingPrompt
+        gateButtons.removeAllViews()
+        gateText.text = g.waitingPrompt
+        when (g.waiting) {
+            UserGate.WaitKind.NONE -> gateCard.visibility = View.GONE
+            UserGate.WaitKind.ASK -> {
+                gateCard.visibility = View.VISIBLE
+                gateButtons.addView(ui.button("Stop task", Ui.Style.DANGER) { app.agent.stop("Stopped by you") })
+            }
+            UserGate.WaitKind.HANDOFF -> {
+                gateCard.visibility = View.VISIBLE
+                if (g.waitingAllowsOverride) gateButtons.addView(ui.button("Screen is safe", Ui.Style.TEXT) { answer(UserGate.Answer.SAFE_OVERRIDE) })
+                gateButtons.addView(ui.button("Continue", Ui.Style.FILLED) { answer(UserGate.Answer.CONTINUE) }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
+            }
+            UserGate.WaitKind.CONFIRM -> {
+                gateCard.visibility = View.VISIBLE
+                gateButtons.addView(ui.button("Deny", Ui.Style.OUTLINED) { answer(UserGate.Answer.DENY) })
+                gateButtons.addView(ui.button("Allow", Ui.Style.FILLED) { answer(UserGate.Answer.ALLOW) }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
+            }
+        }
     }
 
     // ------------------------------------------------------------------ actions
 
-    private fun send() {
+    private fun onSendOrStop() {
         val text = input.text.toString().trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            if (app.agent.running) app.agent.stop("Stopped by you")
+            return
+        }
         if (app.gate.reply(text)) {
             app.log.add(AgentLog.Kind.USER, text)
             input.setText("")
             moveTaskToBack(true) // hand the screen back to the app the agent was using
             return
         }
-        if (app.agent.running) {
-            Toast.makeText(this, "Already working on a task. Stop it first.", Toast.LENGTH_SHORT).show()
-            return
+        when {
+            app.agent.running -> toast("Already working on a task. Tap ■ to stop it first.")
+            !app.modelSetup.ready -> toast("Download the AI model first (step 1 above).")
+            AgentAccessibilityService.instance == null -> { toast("Turn on PhoneAgent in Accessibility first."); openA11ySettings() }
+            else -> {
+                input.setText("")
+                hideKeyboard()
+                app.agent.start(text)
+            }
         }
-        if (!app.settings.hasApiKey) {
-            settingsPanel.visibility = View.VISIBLE
-            Toast.makeText(this, "Add your API key first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (AgentAccessibilityService.instance == null) {
-            Toast.makeText(this, "Turn on PhoneAgent in Accessibility settings first", Toast.LENGTH_LONG).show()
-            openA11ySettings()
-            return
-        }
-        input.setText("")
-        app.agent.start(text)
     }
 
     private fun answer(a: UserGate.Answer) {
         app.gate.press(a)
-        banner.visibility = View.GONE
-        if (a == UserGate.Answer.CONTINUE || a == UserGate.Answer.SAFE_OVERRIDE || a == UserGate.Answer.ALLOW) {
-            moveTaskToBack(true)
+        gateCard.visibility = View.GONE
+        if (a == UserGate.Answer.CONTINUE || a == UserGate.Answer.SAFE_OVERRIDE || a == UserGate.Answer.ALLOW) moveTaskToBack(true)
+    }
+
+    private fun startDownload() {
+        app.modelSetup.start { f, answer ->
+            AlertDialog.Builder(this)
+                .setTitle("Download the AI model?")
+                .setMessage("${f.fileName}\n${LocalModels.gb(f.size)} from huggingface.co/${f.repo}.\n\nIt stays on this phone. You can delete it in Settings any time.")
+                .setPositiveButton("Download") { _, _ -> answer(true) }
+                .setNegativeButton("Not now") { _, _ -> answer(false) }
+                .setOnCancelListener { answer(false) }
+                .show()
         }
     }
 
-    private fun openA11ySettings() {
-        startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))
+    private fun openA11ySettings() = startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    private fun hideKeyboard() {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
     }
 
-    private fun refreshA11y() {
-        val on = AgentAccessibilityService.instance != null
-        a11yView.text = if (on) "● Accessibility: on" else "○ Accessibility: off (tap to turn on)"
-        a11yView.setTextColor(if (on) Color.parseColor("#2E7D32") else Color.parseColor("#C62828"))
-    }
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
-    private fun refreshBanner() {
-        val g = app.gate
-        when (g.waiting) {
-            UserGate.WaitKind.NONE, UserGate.WaitKind.ASK -> {
-                banner.visibility = View.GONE
-                input.hint = if (g.waiting == UserGate.WaitKind.ASK) "Reply to the agent" else "Task, e.g. open YouTube and search lofi"
-            }
-            UserGate.WaitKind.HANDOFF -> {
-                banner.visibility = View.VISIBLE
-                bannerText.text = g.waitingPrompt
-                bContinue.visibility = View.VISIBLE
-                bSafe.visibility = if (g.waitingAllowsOverride) View.VISIBLE else View.GONE
-                bAllow.visibility = View.GONE; bDeny.visibility = View.GONE
-            }
-            UserGate.WaitKind.CONFIRM -> {
-                banner.visibility = View.VISIBLE
-                bannerText.text = g.waitingPrompt
-                bContinue.visibility = View.GONE; bSafe.visibility = View.GONE
-                bAllow.visibility = View.VISIBLE; bDeny.visibility = View.VISIBLE
-            }
-        }
-    }
+    // ------------------------------------------------------------------ messages
 
-    // ------------------------------------------------------------------ log
-
-    override fun onEntry(entry: AgentLog.Entry) = appendEntry(entry)
+    override fun onEntry(entry: AgentLog.Entry) = addEntry(entry, scrollDown = true)
 
     override fun onStatus(status: String) {
-        statusView.text = status
+        if (app.agent.running || app.gate.waiting != UserGate.WaitKind.NONE) statusText.text = status
+        refreshStatusDot()
     }
 
-    private fun appendEntry(e: AgentLog.Entry) {
-        val prefix = when (e.kind) {
-            AgentLog.Kind.USER -> "You"
-            AgentLog.Kind.AGENT -> "Agent"
-            AgentLog.Kind.ACTION -> "  →"
-            AgentLog.Kind.SYSTEM -> "  ·"
-            AgentLog.Kind.ERROR -> "  ✖"
+    override fun onModelState() {
+        lastSetupKey = ""
+        if (onSettings) refreshModelCard?.invoke() else refreshSetupCard()
+        refreshStatusDot()
+    }
+
+    private fun addEntry(e: AgentLog.Entry, scrollDown: Boolean) {
+        emptyState.visibility = View.GONE
+        (emptyState.parent as? View)?.visibility = View.GONE
+        when (e.kind) {
+            AgentLog.Kind.USER -> {
+                steps = null
+                messages.addView(bubble(e.text, mine = true), ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 14, start = 48).apply { gravity = Gravity.END })
+            }
+            AgentLog.Kind.AGENT -> {
+                steps = null
+                messages.addView(bubble(e.text, mine = false), ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 8, end = 48))
+            }
+            AgentLog.Kind.ACTION, AgentLog.Kind.SYSTEM, AgentLog.Kind.ERROR -> stepsGroup().add(e)
+            AgentLog.Kind.DONE -> { steps = null; messages.addView(doneCard(e.text), ui.lp(top = 10)) }
+            AgentLog.Kind.FAILED -> { steps = null; messages.addView(failedCard(e.text), ui.lp(top = 10)) }
         }
-        logView.append("${e.time} $prefix  ${e.text}\n")
-        logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        if (scrollDown) scrollToEnd()
+    }
+
+    private fun scrollToEnd() = scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+
+    private fun bubble(t: String, mine: Boolean) = ui.text(t, 15f, if (mine) ui.onPrimary else ui.text).apply {
+        setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+        background = ui.rounded(if (mine) ui.primary else ui.surfaceHigh, 18)
+        setTextIsSelectable(true)
+    }
+
+    private fun doneCard(t: String): View {
+        val c = ui.card(ui.successContainer, radius = 18, pad = 14)
+        c.addView(ui.text("✓  Done", 14f, ui.success, bold = true), ui.lp(bottom = 6))
+        c.addView(ui.text(t, 15f, ui.text).apply { setTextIsSelectable(true) })
+        return c
+    }
+
+    /** "Couldn't finish" report: the task, then each "Label: text" line with the label in bold. */
+    private fun failedCard(t: String): View {
+        val c = ui.card(ui.warnContainer, radius = 18, pad = 14)
+        c.addView(ui.text("!  Couldn't finish – your turn", 14f, ui.warn, bold = true))
+        val lines = t.lines().filter { it.isNotBlank() }
+        lines.firstOrNull()?.let { c.addView(ui.text(it.removePrefix("Couldn't finish: "), 15f, ui.text, bold = true), ui.lp(top = 4, bottom = 4)) }
+        lines.drop(1).forEach { line ->
+            val split = line.indexOf(": ")
+            val shown: CharSequence = if (split in 1..20) SpannableStringBuilder(line).apply {
+                setSpan(StyleSpan(Typeface.BOLD), 0, split + 1, 0)
+            } else line
+            c.addView(ui.text(shown, 14f, ui.text).apply { setTextIsSelectable(true) }, ui.lp(top = 4))
+        }
+        return c
+    }
+
+    private fun stepsGroup(): StepsGroup = steps ?: StepsGroup().also { steps = it; messages.addView(it.view, ui.lp(top = 8)) }
+
+    /** The agent's steps for one task: the latest step while it works, the full list on tap. */
+    private inner class StepsGroup {
+        val view = ui.card(ui.surface, radius = 16, pad = 12)
+        private val headerText = ui.text("", 13f, ui.textMuted, bold = true)
+        private val toggleText = ui.text("Show all", 13f, ui.primary, bold = true)
+        private val last = ui.text("", 14f, ui.text).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        private val list = ui.column().apply { visibility = View.GONE }
+        private var count = 0
+        private var expanded = false
+
+        init {
+            val header = ui.row()
+            header.addView(headerText, ui.lp(0, WRAP_CONTENT, weight = 1f))
+            header.addView(toggleText)
+            view.addView(header)
+            view.addView(last, ui.lp(top = 4))
+            view.addView(list, ui.lp(top = 2))
+            view.background = ui.ripple(ui.rounded(ui.surface, 16, ui.outline), 16)
+            view.isClickable = true
+            view.setOnClickListener { expanded = !expanded; apply() }
+            headerText.text = "Working"
+        }
+
+        fun add(e: AgentLog.Entry) {
+            if (e.kind == AgentLog.Kind.ACTION) count++
+            headerText.text = when (count) { 0 -> "Working"; 1 -> "1 step"; else -> "$count steps" }
+            val color = when (e.kind) { AgentLog.Kind.ERROR -> ui.error; AgentLog.Kind.SYSTEM -> ui.textMuted; else -> ui.text }
+            val mark = when (e.kind) { AgentLog.Kind.ACTION -> "→ "; AgentLog.Kind.ERROR -> "✕ "; else -> "· " }
+            list.addView(ui.text("${e.time}  $mark${e.text}", 13f, color).apply { setTextIsSelectable(true) }, ui.lp(top = 4))
+            last.text = mark + e.text; last.setTextColor(color)
+        }
+
+        private fun apply() {
+            list.visibility = if (expanded) View.VISIBLE else View.GONE
+            last.visibility = if (expanded) View.GONE else View.VISIBLE
+            toggleText.text = if (expanded) "Hide" else "Show all"
+        }
+    }
+
+    // ================================================================== settings screen
+
+    private fun openSettings() {
+        if (onSettings) return
+        onSettings = true
+        hideKeyboard()
+        frame.addView(MaxWidthFrame.wrap(this, ui, buildSettings()).apply {
+            setBackgroundColor(ui.bg); isClickable = true // keeps taps off the chat underneath
+        })
+    }
+
+    private fun closeSettings() {
+        settingsSave?.invoke(); settingsSave = null
+        refreshModelCard = null
+        frame.removeViewAt(frame.childCount - 1)
+        onSettings = false
+        lastSetupKey = ""
+        refreshSetupCard()
+    }
+
+    private fun buildSettings(): View {
+        val s = app.settings
+        val root = ui.column()
+        val top = ui.row().apply { setPadding(ui.dp(8), ui.dp(10), ui.dp(16), ui.dp(6)) }
+        top.addView(ui.iconButton(R.drawable.ic_back, "Back", ui.text) { closeSettings() })
+        top.addView(ui.title("Settings"), ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 4))
+        root.addView(top)
+
+        val c = ui.column().apply { setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(32)) }
+        root.addView(ScrollView(this).apply { addView(c) }, ui.lp(h = 0, weight = 1f))
+
+        // ---------------- AI model
+        c.addView(ui.sectionLabel("AI MODEL"))
+        val model = ui.card()
+        c.addView(model)
+        val ramGb = app.localEngine.totalRamGb
+        if (ramGb > 0) model.addView(ui.muted(String.format(java.util.Locale.US, "This phone has %.1f GB RAM.", ramGb)), ui.lp(bottom = 10))
+        val options = LocalModels.CATALOG.map { Triple(it.id, it.label, "About ${it.approxGb} GB download · needs ${it.minRamGb} GB RAM") } +
+            Triple(LocalModels.CUSTOM_ID, "Custom", "Any GGUF model repo on Hugging Face")
+        val optionViews = ArrayList<Pair<String, LinearLayout>>()
+        val repoField = ui.field("owner/repo, e.g. Qwen/Qwen3-4B-GGUF", s.localCustomRepo).apply { setSingleLine(true) }
+        val statusLine = ui.text("", 14f)
+        val bar = ui.progress()
+        val actions = ui.row()
+
+        fun paintOptions() {
+            optionViews.forEach { (id, v) ->
+                val on = id == s.localModelId
+                v.background = ui.ripple(ui.rounded(if (on) ui.primaryContainer else ui.surface, 14, if (on) ui.primary else ui.outline), 14)
+            }
+            repoField.visibility = if (s.localModelId == LocalModels.CUSTOM_ID) View.VISIBLE else View.GONE
+        }
+        options.forEach { (id, label, sub) ->
+            val o = ui.column(14, 12)
+            val m = LocalModels.byId(id)
+            o.addView(ui.text(label, 15f, ui.text, bold = true))
+            o.addView(ui.muted(sub))
+            if (m != null && ramGb > 0.5 && ramGb < m.minRamGb - 0.5) {
+                o.addView(ui.text("May be too big for this phone.", 13f, ui.warn), ui.lp(top = 2))
+            }
+            o.isClickable = true
+            o.setOnClickListener {
+                if (app.modelSetup.downloading) toast("Wait for the download to finish, or cancel it.")
+                else { s.localModelId = id; paintOptions() }
+            }
+            optionViews += id to o
+            model.addView(o, ui.lp(bottom = 8))
+        }
+        model.addView(repoField, ui.lp(bottom = 8))
+        model.addView(ui.divider())
+        model.addView(statusLine)
+        model.addView(bar, ui.lp(top = 10))
+        model.addView(actions, ui.lp(top = 10))
+        model.addView(ui.switchRow("Download on mobile data", "When off, it waits for Wi-Fi", s.localAllowMobileData) { s.localAllowMobileData = it }, ui.lp(top = 6))
+        paintOptions()
+
+        fun download() { s.localCustomRepo = repoField.text.toString().trim(); startDownload() }
+        var lastKey = ""
+        refreshModelCard = refresh@{
+            val ms = app.modelSetup
+            val f = ms.readyFile
+            val key = "${ms.downloading}|${ms.failed}|${ms.line}|${ms.fraction}|${f?.path}"
+            if (key == lastKey) return@refresh
+            lastKey = key
+            actions.removeAllViews()
+            when {
+                ms.downloading -> {
+                    statusLine.text = ms.line; statusLine.setTextColor(ui.text)
+                    bar.visibility = View.VISIBLE
+                    if (ms.fraction >= 0) { bar.isIndeterminate = false; bar.progress = (ms.fraction * 1000).toInt() } else bar.isIndeterminate = true
+                    actions.addView(ui.button("Cancel download", Ui.Style.OUTLINED) { ms.cancel() })
+                }
+                f != null -> {
+                    statusLine.text = "✓ Ready: ${f.name} (${LocalModels.gb(f.length())})"
+                    statusLine.setTextColor(ui.success)
+                    bar.visibility = View.GONE
+                    actions.addView(ui.button("Download selected", Ui.Style.TONAL) { download() })
+                    actions.addView(ui.button("Delete", Ui.Style.DANGER) { confirmDelete() }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
+                }
+                else -> {
+                    statusLine.text = ms.line.ifEmpty { "No model on this phone yet." }
+                    statusLine.setTextColor(if (ms.failed) ui.error else ui.textMuted)
+                    bar.visibility = View.GONE
+                    actions.addView(ui.button("Download", Ui.Style.FILLED) { download() })
+                }
+            }
+        }
+        refreshModelCard?.invoke()
+        c.addView(ui.muted("Runs fully offline after the download. A step takes 10 to 60 seconds and the phone gets warm. If the model gets stuck, it stops and tells you what's left."),
+            ui.lp(top = 8, start = 4, end = 4))
+
+        // ---------------- agent
+        c.addView(ui.sectionLabel("AGENT"))
+        val agent = ui.card()
+        c.addView(agent)
+        val stepsRow = ui.row()
+        val stepsTexts = ui.column()
+        stepsTexts.addView(ui.text("Max steps per task", 15f))
+        stepsTexts.addView(ui.muted("If it runs out, it stops and tells you"))
+        stepsRow.addView(stepsTexts, ui.lp(0, WRAP_CONTENT, weight = 1f))
+        val stepsValue = ui.text(s.maxSteps.toString(), 17f, ui.text, bold = true).apply { gravity = Gravity.CENTER; minWidth = ui.dp(44) }
+        stepsRow.addView(roundGlyph("−", "Fewer steps") { s.maxSteps = s.maxSteps - 5; stepsValue.text = s.maxSteps.toString() })
+        stepsRow.addView(stepsValue)
+        stepsRow.addView(roundGlyph("+", "More steps") { s.maxSteps = s.maxSteps + 5; stepsValue.text = s.maxSteps.toString() })
+        agent.addView(stepsRow)
+
+        // ---------------- blocking apps
+        c.addView(ui.sectionLabel("APPS THAT BLOCK ACCESSIBILITY"))
+        val blk = ui.card()
+        c.addView(blk)
+        blk.addView(ui.switchRow("Turn myself off for these apps", "IRCTC and similar apps refuse logins while I'm on", s.autoOffForBlockers) { s.autoOffForBlockers = it })
+        val extra = ui.field("More apps: package names, comma separated", s.extraBlockers)
+        blk.addView(extra, ui.lp(top = 8))
+        settingsSave = {
+            s.extraBlockers = extra.text.toString()
+            s.localCustomRepo = repoField.text.toString().trim()
+        }
+
+        // ---------------- accessibility
+        c.addView(ui.sectionLabel("ACCESSIBILITY"))
+        val acc = ui.card()
+        c.addView(acc)
+        val on = AgentAccessibilityService.instance != null
+        acc.addView(ui.text(if (on) "● PhoneAgent is on" else "○ PhoneAgent is off", 15f, if (on) ui.success else ui.error, bold = true))
+        acc.addView(ui.button("Open Accessibility settings", Ui.Style.TONAL) { openA11ySettings() }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 10))
+        acc.addView(ui.button("Turn off now (for a login)", Ui.Style.TEXT) {
+            val svc = AgentAccessibilityService.instance
+            if (svc == null) toast("It's already off.")
+            else { app.notifier.turnedOff("your app", Reenable.canWriteSecureSettings(this)); svc.disableSelf() }
+        }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, top = 4))
+
+        // ---------------- about
+        c.addView(ui.sectionLabel("ABOUT"))
+        val about = ui.card()
+        c.addView(about)
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        about.addView(ui.text("PhoneAgent $version", 15f, ui.text, bold = true))
+        about.addView(ui.muted("Everything runs on this phone. The only internet use is downloading the model from huggingface.co. Passwords, OTPs and card numbers are hidden from the model, and payment and bank screens are handed to you."),
+            ui.lp(top = 4))
+        return root
+    }
+
+    private fun roundGlyph(glyph: String, desc: String, onClick: () -> Unit): View =
+        ui.text(glyph, 20f, ui.text, bold = true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = desc
+            background = ui.ripple(ui.rounded(ui.surfaceHigh, 18), 18)
+            isClickable = true; isFocusable = true
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(ui.dp(36), ui.dp(36))
+        }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this)
+            .setTitle("Delete the AI model?")
+            .setMessage("It frees the space. You'll need to download it again to run tasks.")
+            .setPositiveButton("Delete") { _, _ -> app.modelSetup.delete() }
+            .setNegativeButton("Keep", null)
+            .show()
+    }
+
+    companion object {
+        private const val HINT_TASK = "Type a task…"
+        private val EXAMPLES = listOf(
+            "YouTube kholo aur lofi search karo",
+            "Open Chrome and search the weather in Jaipur",
+            "WhatsApp kholo aur Mom ki chat open karo",
+        )
     }
 }

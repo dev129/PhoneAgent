@@ -5,15 +5,15 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -34,50 +34,51 @@ class AssistActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var actions: LinearLayout
 
+    private lateinit var ui: Ui
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = Ui(this)
         window.setGravity(Gravity.BOTTOM)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setFinishOnTouchOutside(true)
 
-        val pad = dp(16)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE); cornerRadius = dp(20).toFloat()
-            }
-        }
-        root.addView(TextView(this).apply {
-            text = "PhoneAgent"; textSize = 13f; setTextColor(Color.GRAY)
-        })
-        status = TextView(this).apply { textSize = 14f; setTextColor(Color.DKGRAY); visibility = View.GONE }
-        root.addView(status)
-        actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
-        root.addView(actions)
+        val root = ui.card(ui.surface, radius = 28, pad = 16)
+        val head = ui.row()
+        head.addView(ui.dot(ui.primary))
+        head.addView(ui.text("PhoneAgent", 13f, ui.textMuted, bold = true), ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
+        root.addView(head)
+        status = ui.text("", 15f, ui.text).apply { visibility = View.GONE }
+        root.addView(status, ui.lp(top = 10))
+        actions = ui.row(Gravity.END or Gravity.CENTER_VERTICAL).apply { visibility = View.GONE }
+        root.addView(actions, ui.lp(top = 8))
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val row = ui.row()
         input = EditText(this).apply {
             hint = "Kya karna hai?"
             textSize = 16f
+            setTextColor(ui.text); setHintTextColor(ui.textMuted)
+            background = ui.rounded(ui.surfaceHigh, 24)
+            setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(12))
             imeOptions = EditorInfo.IME_ACTION_SEND
             setSingleLine(false); maxLines = 4
             setOnEditorActionListener { _, id, _ ->
                 if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false
             }
         }
-        row.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(Button(this).apply { text = "🎤"; setOnClickListener { listen() } })
-        row.addView(Button(this).apply { text = "Go"; setOnClickListener { send() } })
-        root.addView(row)
+        row.addView(input, ui.lp(0, WRAP_CONTENT, weight = 1f, end = 6))
+        row.addView(ui.iconButton(R.drawable.ic_mic, "Speak", ui.text, ui.surfaceHigh, 48) { listen() }, ui.lp(ui.dp(48), ui.dp(48), end = 6))
+        row.addView(ui.iconButton(R.drawable.ic_send, "Send", ui.onPrimary, ui.primary, 48) { send() })
+        root.addView(row, ui.lp(top = 12))
 
-        setContentView(root)
-        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val outer = FrameLayout(this).apply { setPadding(ui.dp(8), 0, ui.dp(8), ui.dp(8)) }
+        outer.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(outer)
+        val maxW = ui.dp(640)
+        val screenW = resources.displayMetrics.widthPixels
+        window.setLayout(if (screenW > maxW + ui.dp(16)) maxW + ui.dp(16) else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         refresh()
     }
 
@@ -101,25 +102,25 @@ class AssistActivity : Activity() {
             }
             g.waiting == UserGate.WaitKind.HANDOFF -> {
                 status.text = g.waitingPrompt; status.visibility = View.VISIBLE
-                addAction("Continue") { press(UserGate.Answer.CONTINUE) }
-                if (g.waitingAllowsOverride) addAction("Screen is safe") { press(UserGate.Answer.SAFE_OVERRIDE) }
-                addAction("Stop") { app.agent.stop("Stopped by you"); finish() }
+                addAction("Continue", { press(UserGate.Answer.CONTINUE) }, Ui.Style.FILLED)
+                if (g.waitingAllowsOverride) addAction("Screen is safe", { press(UserGate.Answer.SAFE_OVERRIDE) }, Ui.Style.TEXT)
+                addAction("Stop", { app.agent.stop("Stopped by you"); finish() }, Ui.Style.DANGER)
             }
             g.waiting == UserGate.WaitKind.CONFIRM -> {
                 status.text = g.waitingPrompt; status.visibility = View.VISIBLE
-                addAction("Allow") { press(UserGate.Answer.ALLOW) }
-                addAction("Deny") { press(UserGate.Answer.DENY) }
+                addAction("Allow", { press(UserGate.Answer.ALLOW) }, Ui.Style.FILLED)
+                addAction("Deny", { press(UserGate.Answer.DENY) }, Ui.Style.OUTLINED)
             }
             app.agent.running -> {
                 status.text = "Working: ${app.log.status}"; status.visibility = View.VISIBLE
-                addAction("Stop") { app.agent.stop("Stopped by you"); finish() }
+                addAction("Stop", { app.agent.stop("Stopped by you"); finish() }, Ui.Style.DANGER)
             }
         }
     }
 
-    private fun addAction(label: String, onClick: () -> Unit) {
+    private fun addAction(label: String, onClick: () -> Unit, style: Ui.Style = Ui.Style.TONAL) {
         actions.visibility = View.VISIBLE
-        actions.addView(Button(this).apply { text = label; textSize = 12f; setOnClickListener { onClick() } })
+        actions.addView(ui.button(label, style) { onClick() }, ui.lp(WRAP_CONTENT, WRAP_CONTENT, start = 8))
     }
 
     private fun press(a: UserGate.Answer) {
@@ -137,7 +138,7 @@ class AssistActivity : Activity() {
         }
         when {
             app.agent.running -> toast("Already working on a task. Stop it first.")
-            !app.settings.hasApiKey -> { openMain(); toast("Add your API key in PhoneAgent first") }
+            !app.settings.modelReady -> { openMain(); toast("Download the AI model in PhoneAgent first") }
             AgentAccessibilityService.instance == null -> {
                 startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 toast("Turn on PhoneAgent in Accessibility first")
@@ -178,7 +179,6 @@ class AssistActivity : Activity() {
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object { private const val REQ_VOICE = 7 }
 }

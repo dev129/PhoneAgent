@@ -1,0 +1,2 @@
+The icons in app/src/main/res/drawable (ic_send, ic_stop, ic_back, ic_mic, ic_settings) use path data from
+Google Material Icons, licensed under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

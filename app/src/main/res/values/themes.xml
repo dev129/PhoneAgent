@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PhoneAgent" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/pa_bg</item>
+        <item name="android:statusBarColor">@color/pa_bg</item>
+        <item name="android:navigationBarColor">@color/pa_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/pa_primary</item>
+        <item name="android:colorPrimary">@color/pa_primary</item>
+        <item name="android:colorControlActivated">@color/pa_primary</item>
+    </style>
+    <style name="PhoneAgent.Assist" parent="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimAmount">0.35</item>
+        <item name="android:colorAccent">@color/pa_primary</item>
+        <item name="android:colorControlActivated">@color/pa_primary</item>
+    </style>
+</resources>

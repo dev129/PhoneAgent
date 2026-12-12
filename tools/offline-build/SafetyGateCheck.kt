@@ -45,7 +45,7 @@ fun main() {
     check("Place order needs approval", SafetyGate.confirmationFor("Place order") != null)
     check("Send needs approval", SafetyGate.confirmationFor("Send") != null)
     check("Search needs no approval", SafetyGate.confirmationFor("Search") == null)
-    geminiChecks()
+    giveUpChecks()
     blockerChecks()
     localChecks()
     liveLocalCheck()
@@ -53,43 +53,41 @@ fun main() {
     if (failures > 0) System.exit(1)
 }
 
-/** Gemini adapter: Claude-shaped request in, Gemini request out, and back, without the network. */
-private fun geminiChecks() {
-    val g = GeminiClient({ "k" }, { "gemini-3.8-flash" }, { "low" })
-    val gResp = JSONObject("""{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
-        {"text":"Opening YouTube"},
-        {"functionCall":{"id":"c1","name":"open_app","args":{"app_name":"YouTube"}},"thoughtSignature":"SIG123"}]}}],
-        "usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":20,"thoughtsTokenCount":30,"cachedContentTokenCount":400}}""")
-    val claudeShaped = g.fromGemini(gResp)
-    val blocks = claudeShaped.getJSONArray("content")
-    check("gemini: call becomes tool_use", claudeShaped.getString("stop_reason") == "tool_use" &&
-        blocks.getJSONObject(1).getString("name") == "open_app" && blocks.getJSONObject(1).getString("id") == "c1")
-    check("gemini: usage mapped", claudeShaped.getJSONObject("usage").getLong("input_tokens") == 600L &&
-        claudeShaped.getJSONObject("usage").getLong("output_tokens") == 50L)
-
-    val body = JSONObject()
-        .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", "SYS")))
-        .put("tools", Tools.definitions())
-        .put("messages", JSONArray()
-            .put(JSONObject().put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "task"))))
-            .put(JSONObject().put("role", "assistant").put("content", blocks))
-            .put(JSONObject().put("role", "user").put("content", JSONArray().put(JSONObject()
-                .put("type", "tool_result").put("tool_use_id", "c1")
-                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Opened YouTube")))))))
-    val req = g.toGemini(body)
-    val reqText = req.toString()
-    check("gemini: system instruction", req.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text") == "SYS")
-    check("gemini: schemas cleaned", !reqText.contains("additionalProperties") && !reqText.contains("\"strict\""))
-    val decls = req.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
-    val readScreen = (0 until decls.length()).map { decls.getJSONObject(it) }.first { it.getString("name") == "read_screen" }
-    check("gemini: no-arg tool has no parameters", !readScreen.has("parameters"))
-    val contents = req.getJSONArray("contents")
-    check("gemini: roles user/model/user", contents.length() == 3 && contents.getJSONObject(1).getString("role") == "model")
-    check("gemini: thought signature sent back", contents.getJSONObject(1).getJSONArray("parts").getJSONObject(1).getString("thoughtSignature") == "SIG123")
-    val fr = contents.getJSONObject(2).getJSONArray("parts").getJSONObject(0).getJSONObject("functionResponse")
-    check("gemini: tool result as functionResponse", fr.getString("id") == "c1" && fr.getString("name") == "open_app" &&
-        fr.getJSONObject("response").getString("result") == "Opened YouTube")
-    check("gemini: safety stop is refusal", g.fromGemini(JSONObject("""{"candidates":[{"finishReason":"SAFETY"}]}""")).getString("stop_reason") == "refusal")
+/** "Couldn't do it" rules: the agent stops cleanly instead of looping, and says why and where. */
+private fun giveUpChecks() {
+    val g = GiveUp()
+    check("giveup: one failure is fine", g.onAction("Tapped \"Search\"", "s1", true) == null)
+    check("giveup: two failures are fine", g.onAction("Tapped \"Go\"", "s2", true) == null)
+    check("giveup: 3 failures in a row stop", g.onAction("Tapped \"OK\"", "s3", true) != null)
+    g.reset()
+    g.onAction("a", "x1", true); g.onAction("b", "x2", true)
+    check("giveup: a success resets the count", g.onAction("c", "x3", false) == null && g.onAction("d", "x4", true) == null)
+    g.reset()
+    check("giveup: same action twice is fine", g.onAction("Tapped \"Next\"", "same", false) == null && g.onAction("Tapped \"Next\"", "same", false) == null)
+    val rep = g.onAction("Tapped \"Next\"", "same", false)
+    check("giveup: same action 3 times stops", rep != null && rep.contains("Next"))
+    g.reset()
+    check("giveup: one turn without action is fine", g.onNoAction() == null)
+    check("giveup: two turns without action stop", g.onNoAction() != null)
+    g.reset()
+    g.onNoAction(); g.onAction("x", "y", false)
+    check("giveup: an action resets idle turns", g.onNoAction() == null)
+    g.reset()
+    (1..6).forEach { g.onAction("step $it", "z$it", false) }
+    check("giveup: keeps the last 4 steps", g.recent == listOf("step 3", "step 4", "step 5", "step 6"))
+    val r = GiveUp.report("open IRCTC and book Jaipur to Delhi", "my last 3 actions all failed", "Chrome – \"IRCTC\"",
+        listOf("Opened Chrome", "Tapped \"Book\" (failed)"), "Couldn't find the date picker")
+    check("giveup: report names the task", r.startsWith("Couldn't finish: open IRCTC and book Jaipur to Delhi"))
+    check("giveup: report says why", r.contains("Why: my last 3 actions all failed."))
+    check("giveup: report says where", r.contains("Stopped at: Chrome"))
+    check("giveup: report lists last steps", r.contains("Last steps: Opened Chrome → Tapped \"Book\" (failed)."))
+    check("giveup: report has model note", r.contains("Model's note: Couldn't find the date picker"))
+    check("giveup: report hands over", r.trimEnd().endsWith("You can take it from here."))
+    val bare = GiveUp.report("x", "it used all 25 steps", null, emptyList(), null)
+    check("giveup: short report leaves out empty parts", !bare.contains("Stopped at") && !bare.contains("Last steps") && !bare.contains("Model's note"))
+    val typed = GiveUp.describe("type_text", org.json.JSONObject().put("text", "a".repeat(60)).put("element_id", 3), "Search")
+    check("giveup: typed text shortened", !typed.contains("a".repeat(30)) && typed.contains("Search"))
+    check("giveup: open_app described", GiveUp.describe("open_app", org.json.JSONObject().put("app_name", "YouTube"), null).contains("YouTube"))
 }
 
 private fun blockerChecks() {

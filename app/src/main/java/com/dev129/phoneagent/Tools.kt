@@ -3,7 +3,7 @@ package com.dev129.phoneagent
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Tool definitions sent to Claude. Every field is required (strict mode); 0 means "none" for element_id. */
+/** Tool definitions sent to the model. Every field is required (strict mode); 0 means "none" for element_id. */
 object Tools {
 
     val SYSTEM_PROMPT = """
@@ -26,6 +26,7 @@ Rules that the app also enforces in code:
 - Some apps refuse to work while accessibility is on (IRCTC Rail Connect does). For train tickets use the IRCTC website (www.irctc.co.in) in Chrome, not the IRCTC app; open_app will refuse such apps.
 - Do only what the task asks. If something important is unclear (which date, which item, which person), ask_user instead of guessing.
 
+If you are stuck, unsure what to tap, or the task is too hard, do not guess: call finish with success=false and say what is left for the user. Never say a task is done unless the screen shows it.
 When the task is done, or cannot be done, call finish with a short summary of what you did and what the user still needs to do. Write the summary in the same language and style as the task (the user often writes Hinglish).
 """.trimIndent()
 

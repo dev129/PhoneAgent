@@ -25,7 +25,7 @@ class Notifier(private val ctx: Context) {
 
     fun working(task: String, status: String) {
         val n = Notification.Builder(ctx, CH_WORK)
-            .setSmallIcon(android.R.drawable.ic_menu_manage)
+            .setSmallIcon(R.drawable.ic_stat_agent)
             .setContentTitle("Working: " + task.take(60))
             .setContentText(status)
             .setOngoing(true)
@@ -81,10 +81,24 @@ class Notifier(private val ctx: Context) {
     fun done(text: String) {
         nm.cancel(ID_TURN)
         val n = Notification.Builder(ctx, CH_WORK)
-            .setSmallIcon(android.R.drawable.ic_menu_info_details)
-            .setContentTitle("Agent finished")
+            .setSmallIcon(R.drawable.ic_stat_agent)
+            .setContentTitle("Done")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+            .build()
+        nm.notify(ID_WORK, n)
+    }
+
+    /** The model got stuck: tells you plainly what it couldn't do, on the loud channel. */
+    fun couldNotFinish(report: String) {
+        nm.cancel(ID_TURN)
+        val n = Notification.Builder(ctx, CH_TURN)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Couldn't finish – your turn")
+            .setContentText(report.lineSequence().firstOrNull().orEmpty())
+            .setStyle(Notification.BigTextStyle().bigText(report))
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()

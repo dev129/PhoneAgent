@@ -6,8 +6,7 @@ import java.io.IOException
 /**
  * One model call. Requests and responses use the Claude Messages API shape
  * (system, tools, messages with text / image / tool_use / tool_result blocks; stop_reason; usage),
- * so the agent loop and the safety gate are the same for every provider.
- * [GeminiClient] translates that shape to and from Gemini's generateContent.
+ * so the agent loop stays simple. [LocalClient] translates it for the on-phone model.
  */
 interface LlmClient {
     fun createMessage(body: JSONObject): JSONObject

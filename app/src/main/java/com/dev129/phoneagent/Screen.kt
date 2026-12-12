@@ -44,6 +44,11 @@ class Screen(
 ) {
     fun element(id: Int): UiElement? = elements.firstOrNull { it.id == id }
 
+    /** A short name for where the agent is: the first readable text near the top. */
+    fun title(): String? = elements
+        .filter { it.role == "Text" && it.label.isNotBlank() && it.bounds.top < height / 4 && !it.isSecretField }
+        .minByOrNull { it.bounds.top }?.label?.take(40)
+
     /** Elements whose bounds contain the point, smallest first. */
     fun elementsAt(x: Int, y: Int): List<UiElement> =
         elements.filter { it.bounds.contains(x, y) }.sortedBy { it.bounds.width() * it.bounds.height() }

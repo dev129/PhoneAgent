@@ -2,28 +2,18 @@
 
 Takes about 10 minutes. Needs Android 8 or newer (screenshots need Android 11+).
 
-## 1. Pick a brain: Gemini, Claude, or the model on your phone
+## 1. What you need
 
-The app works with any of three. Gemini has a free tier, Claude needs prepaid credit, and the
-on-device model (0.4.0) needs no key and no internet at all; see section 4b. Skip the key steps
-below if you only want the on-device model.
-
-### Option A: Gemini (free tier)
-
-1. Open https://aistudio.google.com and sign in with your Google account.
-2. Tap **Get API key > Create API key** (pick or create a Google Cloud project when asked). Copy the key.
-3. Free-tier limits are per minute and per day. If a task stops with "rate limit or free quota used up", wait a minute and try again. On the free tier Google may use your prompts to improve its products, so screen text you send can be seen by Google under those terms.
-
-### Option B: Claude
-
-1. Sign in at https://console.anthropic.com (this is separate from your Claude app account).
-2. **Settings > Billing**: add some credit. **Settings > Limits**: set a monthly spend limit you're fine with.
-3. **API keys > Create key**. Copy it. You paste it into the app once; it is stored encrypted with the phone's Android Keystore and never written to a file or backup.
+Nothing but the phone. Since 0.5.0 PhoneAgent runs only on a small AI model (Qwen3) that it
+downloads once and runs on the phone itself. No API key, no account, no cost per task, and no
+screen content ever leaves the phone. Upgrading from 0.4.0 or older deletes any Claude or Gemini
+key the old version had saved.
 
 ## 2. Install the APK
 
-1. Copy `dist/PhoneAgent-0.2.0-debug.apk` to the phone (Google Drive, USB, or send it to yourself). If it downloads as `.bin`, rename it to `.apk`.
-   - Already have 0.1.0? Just install 0.2.0 over it; your settings and accessibility switch stay.
+1. Easiest: install it through Obtainium (see the README), which also gives one-tap updates. Or
+   download `apk/PhoneAgent-0.5.0.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
+   - Already have an older version? Install over it; your accessibility switch and model stay.
 2. Open it. Android asks to allow installs from that app (Files / Drive / Chrome): allow it.
 3. Play Protect may say the app is from an unknown developer. Tap **More details > Install anyway**. (It is a debug build signed with a throwaway key, so this warning is expected.)
 
@@ -39,44 +29,60 @@ Turning this switch off stops the agent completely, any time.
 
 ## 4. First run
 
-1. Open **PhoneAgent**. Allow notifications (the Continue / Allow / Stop buttons live there).
-2. Tap **Settings**. Pick **AI provider** (Gemini or Claude), paste that provider's key, **Save**. Each provider keeps its own key and model, so you can switch any time.
-   - Gemini default model: `gemini-3.8-flash`. Claude default: `claude-opus-5-5`.
-   - Effort `low` (for Gemini this is the thinking level), screenshots off, 40 steps max.
-3. Type a test task: `YouTube kholo aur lofi search karo`, tap **Send**. The app goes to the background and you'll see the agent working, with a "Working on..." notification that has **Stop**.
+Open PhoneAgent. A **Set up in 2 steps** card shows what's left:
 
-## 4b. On-device model (offline, free) – new in 0.4.0
+1. **Download the AI model.** Tap **Download**. The app shows the exact size (about 1.1 GB for
+   the default Qwen3 1.7B) and asks once more. It waits for Wi-Fi unless you turn on
+   *Download on mobile data* in Settings. The bar shows progress; it resumes if the connection
+   drops and checks the file against Hugging Face's own SHA-256 hash.
+2. **Turn on PhoneAgent in Accessibility** (step 3 above). The card ticks it off when it's on.
 
-PhoneAgent can run a small open model (Qwen3) on the phone itself, using llama.cpp built for
-64-bit ARM. Nothing leaves the phone: the engine listens only on `127.0.0.1` inside the app,
-with a random key each start.
+When both are done the card disappears and the dot at the top turns green: *Ready · runs on this
+phone*. Type a task, or tap one of the examples, and press the send button.
 
-1. **Settings > AI provider > On this phone (offline, free, slower)**.
-2. Pick a model:
-   - **Qwen3 1.7B (default)**: about 1.1 GB download. Works on 6 GB and 8 GB S20 FE.
-   - **Qwen3 4B**: about 2.5 GB. Smarter, about twice as slow, needs the 8 GB model.
-   - **Custom**: any Hugging Face GGUF repo (`owner/name`); the app picks the Q4_K_M file.
-   The screen shows your phone's RAM so you can tell which S20 FE you have.
-3. Connect to **Wi-Fi** and tap **Download model**. The app shows the exact size and asks once
-   more before downloading. It resumes if the connection drops, then checks the file's SHA-256
-   against Hugging Face's own hash. Tick *Allow download on mobile data* if you want that.
-4. **Save**, then send a task as usual. The first task loads the model (10–40 s); it stays loaded
-   for 3 minutes after a task, then unloads to free RAM.
+### The screens
 
-Be ready for this (honest numbers are estimates for a Snapdragon 865, not measured on your phone):
-- **Speed**: the first step reads the whole instructions (~1,700 tokens), roughly 30–60 s. Later
-  steps reuse that and take about 10–25 s each with 1.7B, about twice that with 4B. The log prints
-  each step's time and tokens/s, so you'll see real numbers.
-- **Heat and battery**: all eight cores run at full speed while it thinks. The phone gets warm on
-  long tasks, and Samsung may slow it down when hot.
-- **Smarts**: a 1.7B model handles short jobs ("open YouTube and search lofi", "open Chrome and go
-  to irctc.co.in") but often loses the thread on long multi-step jobs, taps the wrong thing or gives
-  up. Gemini or Claude are much better for bookings. If it stops without finishing, the app says so
-  instead of claiming "Done".
-- **Screenshots** are never sent to the on-device model (it reads screen text only).
-- Same safety rules as the cloud models: secret fields hidden, bank/UPI apps blocked, login and
-  payment screens handed to you, Allow/Deny before final taps.
-- Delete the model from the same Settings screen to get the space back.
+- **Chat:** your task on the right, the agent's notes on the left, and one **steps** card per task
+  that shows the latest step while it works. Tap it to see every step with its time.
+- **Your turn card** (amber, at the top): a login or payment screen, a question from the agent, or
+  an **Allow / Deny** before a final tap.
+- **Result:** a green **Done** card, or an amber **Couldn't finish – your turn** card (below).
+- **Send button** turns into a red **Stop** button while it works.
+- **Settings** (gear, top right): pick the model, download or delete it, mobile data, max steps,
+  apps that block accessibility, accessibility status. Changes save by themselves.
+- Follows the phone's light or dark mode, and on a wide screen (tablet, landscape) the content
+  stays in a readable centered column.
+
+### Models
+
+- **Qwen3 1.7B (default)**: about 1.1 GB. Works on the 6 GB and 8 GB S20 FE.
+- **Qwen3 4B**: about 2.5 GB. Smarter, about twice as slow, needs the 8 GB model. Settings shows your
+  phone's RAM and warns if a model may be too big.
+- **Custom**: any Hugging Face GGUF repo (`owner/name`); the app picks the Q4_K_M file.
+
+The first task loads the model (10–40 s). It stays loaded for 3 minutes after a task, then unloads.
+
+### When the model can't do it
+
+A small model on a phone gets stuck sometimes. PhoneAgent doesn't loop or pretend: it stops, taps
+nothing more, and shows a **Couldn't finish – your turn** card plus a notification with:
+
+- **the task**, and **why** it stopped,
+- **where it stopped** (the app and the screen),
+- **its last steps**, and the model's own note if it left one.
+
+It stops when 3 actions in a row fail, when it repeats the same action 3 times on a screen that
+doesn't change, when it answers twice without doing anything, when it runs out of steps (25 by
+default, change it in Settings), or when the model itself says it can't. You take over from there.
+
+### Honest expectations
+
+Numbers are estimates for a Snapdragon 865, not measured on your phone:
+- **Speed**: first step about 30–60 s, later steps about 10–25 s with 1.7B (twice that with 4B).
+  The steps list shows each step's time.
+- **Heat and battery**: all cores run while it thinks, so the phone gets warm on long tasks.
+- **Smarts**: short jobs ("open YouTube and search lofi", "open Chrome and go to irctc.co.in") work
+  best. Long multi-step bookings often end in *Couldn't finish*, and then you finish by hand.
 
 ## 5. Make it your long-press home assistant
 
@@ -120,15 +126,11 @@ Without it, "Turn back on" opens the Accessibility settings page and you flip th
 | Pay / Book / Place order / Send / Delete / Post / Call buttons | It asks **Allow / Deny** first. No answer in 5 minutes = Deny. |
 | OTPs on screen or in notifications | Masked before anything is sent; screenshots are skipped while a code is showing. |
 
-Screen text goes only to the provider you picked (Claude API or Gemini API), with your key, after the same redaction for both. With the on-device model, nothing leaves the phone. The app has no server of its own.
+Screen text goes only to the model on the phone. Nothing leaves the phone; the only internet use is the one-time model download from huggingface.co. The app has no server of its own.
 
 ## 7. Cost
 
-**On this phone:** free; costs battery and heat instead (section 4b). The one-time model download is 1.1 GB (or 2.5 GB for 4B).
-
-**Gemini:** free within the free tier's limits (Google's pricing page lists `gemini-3.8-flash` as free of charge on the free tier, Dec 2026). The log shows token counts after each task.
-
-**Claude:** each step sends the current screen as text (screenshots only if you turn them on). Opus 5.5 is $4 per million input tokens and $20 per million output; repeated parts are cached at $0.20 per million. After each task the log shows the token count and an estimated cost, so you can see real numbers. Lower **max steps** or keep effort at `low` to keep it cheap.
+Free. The one-time model download is 1.1 GB (or 2.5 GB for 4B); after that it costs battery and heat.
 
 ## 8. Build it yourself (optional)
 
@@ -139,5 +141,6 @@ Screen text goes only to the provider you picked (Claude API or Gemini API), wit
 ## If something goes wrong
 
 - "Turn on PhoneAgent in Accessibility first": step 3 isn't done, or Android turned it off after an update. Turn it on again.
-- It keeps saying "Could not read the screen": that app draws on a canvas. Turn on **screenshots** in Settings (Android 11+).
+- It keeps saying "Could not read the screen": that app draws its own screen (games, some banking-style apps), so the agent can't read it. Do that one by hand.
+- "Couldn't find the model file" or the download stops: check Wi-Fi and tap **Download** again; it resumes.
 - Stuck or doing something odd: tap **Stop** in the notification, or turn off the accessibility switch.

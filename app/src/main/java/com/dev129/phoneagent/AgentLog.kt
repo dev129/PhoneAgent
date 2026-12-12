@@ -10,7 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** In-memory chat/log shown in the app. Never written to disk. Entries are already redacted. */
 class AgentLog {
 
-    enum class Kind { USER, AGENT, ACTION, SYSTEM, ERROR }
+    enum class Kind { USER, AGENT, ACTION, SYSTEM, ERROR, DONE, FAILED }
 
     data class Entry(val time: String, val kind: Kind, val text: String)
 

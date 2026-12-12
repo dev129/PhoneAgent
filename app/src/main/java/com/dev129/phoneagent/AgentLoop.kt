@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
 
 /**
  * L3: the agent loop. One API call per step:
- *   observe (through SafetyGate) -> Claude picks one tool -> SafetyGate checks it -> act -> observe ...
+ *   observe (through SafetyGate) -> the model picks one tool -> SafetyGate checks it -> act -> observe ...
  * History is append-only: the model's content blocks (thinking included) are sent back unchanged.
  */
 class AgentLoop(
@@ -26,11 +26,9 @@ class AgentLoop(
     private class Observation(val text: String, val imageB64: String?)
 
     private val executor = Executors.newSingleThreadExecutor()
-    private val claude = ClaudeClient { settings.apiKey }
-    private val gemini = GeminiClient({ settings.apiKey }, { settings.model }, { settings.effort })
-    private val local = LocalClient({ engine.endpoint { stopReason != null } })
-    /** Picked when a task starts, from the provider chosen in Settings. */
-    @Volatile private var client: LlmClient = claude
+    /** The model on this phone (llama.cpp). Since 0.5.0 it is the only one. */
+    private val client: LlmClient = LocalClient({ engine.endpoint { stopReason != null } })
+    private val giveUp = GiveUp()
 
     @Volatile
     var running = false
@@ -85,15 +83,9 @@ class AgentLoop(
         lastSignature = ""
         repeatCount = 0
         inTokens = 0; outTokens = 0; cacheReadTokens = 0; cacheWriteTokens = 0
+        giveUp.reset()
         try {
-            client = when {
-                settings.isLocal -> local
-                settings.isGemini -> gemini
-                else -> claude
-            }
-            if (!settings.hasApiKey) throw Stopped(
-                if (settings.isLocal) "Download the on-device model first: Settings > On this phone."
-                else "Add your ${settings.providerName} API key in Settings first.")
+            if (!settings.modelReady) throw Stopped("Download the AI model first: open Settings > AI model.")
             if (AgentAccessibilityService.instance == null) {
                 throw Stopped("Turn on PhoneAgent in Settings > Accessibility first.")
             }
@@ -119,13 +111,12 @@ class AgentLoop(
             val maxSteps = settings.maxSteps
             for (step in 1..maxSteps) {
                 checkStop()
-                status(if (settings.isLocal && step == 1) "Loading the on-device model · step 1/$maxSteps"
-                       else "Thinking · step $step/$maxSteps")
+                status(if (step == 1) "Loading the model · step 1/$maxSteps" else "Thinking · step $step/$maxSteps")
                 val t0 = System.currentTimeMillis()
                 val resp = client.createMessage(requestBody(messages))
                 checkStop()
                 trackUsage(resp)
-                if (settings.isLocal) logLocalSpeed(resp, System.currentTimeMillis() - t0)
+                logLocalSpeed(resp, System.currentTimeMillis() - t0)
 
                 val content = sanitizeForReplay(resp.optJSONArray("content") ?: JSONArray())
                 messages.put(JSONObject().put("role", "assistant").put("content", content))
@@ -137,31 +128,19 @@ class AgentLoop(
                     }
                 }
 
-                when (resp.optString("stop_reason")) {
-                    "refusal" -> {
-                        finishTask("The model declined this task, so I stopped.", false)
-                        return
-                    }
-                    "end_turn" -> {
-                        if (settings.isLocal && content.let { c -> (0 until c.length()).none { c.getJSONObject(it).optString("type") == "tool_use" } }) {
-                            // Small models sometimes just stop talking; don't report that as success.
-                            finishTask(lastText(content).ifEmpty { "The on-device model stopped without finishing the task." }, false)
-                        } else {
-                            finishTask(lastText(content).ifEmpty { "Done." }, true)
-                        }
-                        return
-                    }
-                    "max_tokens" -> {
-                        finishTask("The model's reply was cut off, so I stopped. Try a shorter task.", false)
-                        return
-                    }
-                }
-
                 val toolUses = (0 until content.length()).map { content.getJSONObject(it) }
                     .filter { it.optString("type") == "tool_use" }
-                if (toolUses.isEmpty()) {
-                    finishTask(lastText(content).ifEmpty { "Done." }, true)
+                if (resp.optString("stop_reason") == "max_tokens" && toolUses.isEmpty()) {
+                    cantFinish("the model's reply got too long and was cut off", lastText(content))
                     return
+                }
+                if (toolUses.isEmpty()) {
+                    // A small model sometimes answers in words instead of acting. Never report that as done.
+                    val why = giveUp.onNoAction()
+                    if (why != null) { cantFinish(why, lastText(content)); return }
+                    messages.put(userMessage(JSONArray().put(textBlock(
+                        "You did not choose an action. Call exactly one tool. If you cannot do the task, call finish with success=false and say what is left."))))
+                    continue
                 }
 
                 val results = JSONArray()
@@ -176,54 +155,57 @@ class AgentLoop(
                     val input = tu.optJSONObject("input") ?: JSONObject()
                     if (name == "finish") {
                         finished = true
-                        finishTask(input.optString("summary", "Done."), input.optBoolean("success", true))
+                        val summary = input.optString("summary").trim()
+                        if (input.optBoolean("success", true)) finishTask(summary.ifEmpty { "Done." }, true)
+                        else cantFinish("the model said it can't do this", summary)
                         return@forEachIndexed
                     }
+                    val label = lastScreen?.element(input.optInt("element_id", 0))?.label
+                    val sig = name + input.toString() + (lastScreen?.toPromptText()?.hashCode() ?: 0)
                     val r = execute(name, input, step)
                     results.put(toolResult(id, r.text, r.imageB64, r.isError))
+                    if (name !in NOT_PHONE_ACTIONS) {
+                        val failed = r.isError || FAILED.containsMatchIn(r.text.lineSequence().firstOrNull().orEmpty())
+                        giveUp.onAction(GiveUp.describe(name, input, label), sig, failed)?.let { why ->
+                            finished = true
+                            cantFinish(why, null)
+                        }
+                    }
                 }
                 if (finished) return
                 messages.put(userMessage(results))
             }
-            finishTask("I hit the step limit (${settings.maxSteps}) before finishing. You can raise it in Settings.", false)
+            cantFinish("it used all ${settings.maxSteps} steps (you can raise the limit in Settings)", null)
         } catch (s: Stopped) {
-            log.add(AgentLog.Kind.SYSTEM, s.message ?: "Stopped")
-            notifier.done(s.message ?: "Stopped")
-        } catch (e: ApiException) {
-            val badKey = !settings.isLocal && e.status == 401 || e.status == 403 ||
-                (e.status == 400 && (e.message ?: "").contains("API key", ignoreCase = true))
-            val msg = when {
-                badKey -> "The ${settings.providerName} API key was rejected (${e.status}). Check it in Settings."
-                settings.isLocal && e.status == 0 -> "On-device model: ${e.message ?: "engine error"}"
-                settings.isLocal -> "On-device model error ${e.status}: ${e.message}"
-                e.status == 0 -> e.message ?: "API error"
-                else -> "${settings.providerName} API error ${e.status} (${e.type}): ${e.message}"
+            val msg = s.message ?: "Stopped"
+            if (giveUp.recent.isEmpty() || stopReason != null) {
+                log.add(AgentLog.Kind.SYSTEM, msg)
+                notifier.done(msg)
+            } else {
+                cantFinish(msg.replaceFirstChar { it.lowercase() }, null)
             }
-            log.add(AgentLog.Kind.ERROR, msg)
-            notifier.done(msg)
+        } catch (e: ApiException) {
+            cantFinish("the AI model on the phone had a problem: ${e.message ?: "engine error"}", null)
+            engine.lastLog().takeIf { it.isNotBlank() }?.let { log.add(AgentLog.Kind.ERROR, "Engine log:\n" + it.takeLast(600)) }
         } catch (e: Exception) {
-            val msg = if (stopReason != null) stopReason!! else "Error: ${e.javaClass.simpleName}: ${e.message}"
-            log.add(if (stopReason != null) AgentLog.Kind.SYSTEM else AgentLog.Kind.ERROR, msg)
-            notifier.done(msg)
+            if (stopReason != null) {
+                log.add(AgentLog.Kind.SYSTEM, stopReason!!)
+                notifier.done(stopReason!!)
+            } else {
+                cantFinish("something went wrong (${e.javaClass.simpleName}: ${e.message})", null)
+            }
         } finally {
             logUsage()
-            if (settings.isLocal) engine.scheduleIdleStop()
+            engine.scheduleIdleStop()
             running = false
             log.status("Idle")
         }
     }
 
+    /** Request in the shared message shape; LocalClient turns it into llama.cpp's chat format. */
     private fun requestBody(messages: JSONArray): JSONObject = JSONObject()
-        .put("model", settings.model)
-        .put("max_tokens", 16000)
-        // Static system prompt with its own cache breakpoint, plus automatic caching for the growing history.
-        .put("system", JSONArray().put(textBlock(Tools.SYSTEM_PROMPT)
-            .put("cache_control", JSONObject().put("type", "ephemeral"))))
-        .put("cache_control", JSONObject().put("type", "ephemeral"))
+        .put("system", JSONArray().put(textBlock(Tools.SYSTEM_PROMPT)))
         .put("tools", Tools.definitions())
-        .put("tool_choice", JSONObject().put("type", "auto").put("disable_parallel_tool_use", true))
-        .put("output_config", JSONObject().put("effort", settings.effort))
-        .put("fallbacks", "default")
         .put("messages", messages)
 
     // ------------------------------------------------------------------ observing
@@ -261,7 +243,7 @@ class AgentLoop(
             }
 
             var image: String? = null
-            if (!verdict.sensitive && settings.sendScreenshots && !settings.isLocal && !svc.systemWindowsShowCodes()) {
+            if (!verdict.sensitive && false /* the on-phone model reads screen text only */) {
                 when (val shot = svc.screenshot()) {
                     is AgentAccessibilityService.Shot.Ok -> image = shot.base64Jpeg
                     is AgentAccessibilityService.Shot.Secure -> {
@@ -447,8 +429,17 @@ class AgentLoop(
     }
 
     private fun finishTask(summary: String, success: Boolean) {
-        log.add(AgentLog.Kind.AGENT, (if (success) "✅ " else "⚠️ ") + summary)
+        if (!success) { cantFinish("the model said it can't do this", summary); return }
+        log.add(AgentLog.Kind.DONE, summary)
         notifier.done(summary)
+    }
+
+    /** Stops cleanly and tells you what couldn't be done and where it stopped, so you can take over. */
+    private fun cantFinish(why: String, modelNote: String?) {
+        val at = lastScreen?.let { s -> s.appLabel + (s.title()?.let { t -> " – \"$t\"" } ?: "") }
+        val report = GiveUp.report(task, why, at, giveUp.recent, modelNote?.takeIf { it.isNotBlank() })
+        log.add(AgentLog.Kind.FAILED, report)
+        notifier.couldNotFinish(report)
     }
 
     // ------------------------------------------------------------------ message helpers
@@ -514,17 +505,14 @@ class AgentLoop(
     }
 
     private fun logUsage() {
-        if (inTokens + outTokens + cacheReadTokens + cacheWriteTokens == 0L) return
-        var line = "Tokens: $inTokens in, $cacheReadTokens cached, $cacheWriteTokens cache-write, $outTokens out."
-        if (settings.isClaude && settings.model == Settings.DEFAULT_MODEL) {
-            // Claude Opus 5.5 list prices per million tokens: $4 in, $20 out, $0.20 cache read, 1.25x input for 5-min cache writes.
-            val usd = (inTokens * 4.0 + outTokens * 20.0 + cacheReadTokens * 0.20 + cacheWriteTokens * 5.0) / 1_000_000
-            line += " About $" + String.format(Locale.US, "%.3f", usd) + "."
-        }
-        log.add(AgentLog.Kind.SYSTEM, line)
+        if (inTokens + outTokens + cacheReadTokens == 0L) return
+        log.add(AgentLog.Kind.SYSTEM, "Tokens: $inTokens read, $cacheReadTokens reused, $outTokens written. Free: it all ran on this phone.")
     }
 
     private companion object {
+        /** Tools that don't touch the phone, so they don't count toward "stuck". */
+        val NOT_PHONE_ACTIONS = setOf("wait", "read_screen", "ask_user", "handoff_to_user")
+        val FAILED = Regex("may have failed|failed\\.|Could not|Unknown element_id", RegexOption.IGNORE_CASE)
         val MESSAGE_FIELD = Regex("(message|reply|comment|post|tweet|chat|caption|सन्देश|संदेश)", RegexOption.IGNORE_CASE)
     }
 }

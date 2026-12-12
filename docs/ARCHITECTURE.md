@@ -19,7 +19,7 @@ Version 0.1, 12 Dec 2026. Personal Android agent: you type a task, it opens apps
 │ L4  UI           MainActivity (chat, settings, log)          │
 │                  Notifications: Your turn / Allow? / Stop    │
 ├──────────────────────────────────────────────────────────────┤
-│ L3  Agent loop   AgentLoop  ──►  ClaudeClient (HTTPS)        │
+│ L3  Agent loop   AgentLoop  ──►  LocalClient (llama.cpp)     │
 │                  UserGate (handoff, confirm, ask_user)       │
 ├──────────────────────────────────────────────────────────────┤
 │ L2  Safety gate  SafetyGate: classify screen, redact,        │
@@ -64,7 +64,7 @@ Rule of the design: **every byte going up from L1 to L3 passes through L2, and e
 
 Soft sensitivity (keyword match) can be overridden with **"Screen is safe"**; password/OTP/card fields stay redacted even then, and hard categories (banking apps, password fields) cannot be overridden.
 
-### L3. Agent loop (Claude API)
+### L3. Agent loop (on-phone model)
 
 - Model: `claude-opus-5-5` (changeable in Settings). Messages API, manual tool loop. Thinking is always on for this model; depth is set with `output_config.effort` (default `low` for snappy phone actions, `medium` for harder tasks).
 - Tools (`strict: true`, `tool_choice: auto`): `open_app`, `tap`, `tap_xy`, `long_press`, `type_text`, `scroll`, `press_key`, `wait`, `read_screen`, `ask_user`, `handoff_to_user`, `finish`.
@@ -80,16 +80,30 @@ Soft sensitivity (keyword match) can be overridden with **"Screen is safe"**; pa
 
 ### L4. UI
 
-- One screen: chat log, task box, Stop button, status line ("Working · step 7 · Swiggy"), settings (API key, model, effort, screenshots on/off, step cap).
+- v0.5 redesign, still built in code with no AndroidX (`Ui.kt`): Material 3 style colors that follow light/dark mode, a 720 dp max-width centered column for tablets and landscape, and vector icons.
+- Chat screen: top bar with a status dot (green ready, blue working, amber waiting on you, red not set up), a two-step setup card (model download with progress, accessibility), an amber "your turn" card for hand-offs, questions and Allow/Deny, chat bubbles, one collapsible steps card per task, and green Done / amber "Couldn't finish" result cards. The send button turns into Stop while a task runs.
+- Settings screen: model cards with RAM warning, download/cancel/delete with progress (`ModelSetup` keeps the state so both screens agree), mobile-data switch, step limit, blocker apps, accessibility, about. Saves as you go.
 - Notification channel "Agent": ongoing "Working on: ..." with **Stop**; high-priority "Your turn" with **Continue / Screen is safe / Stop**; "Allow?" with **Allow / Deny**.
 - **Assistant box (long-press home).** `AssistActivity` handles `android.intent.action.ASSIST`, so PhoneAgent can be picked under *Settings > Apps > Default apps > Digital assistant app*. Long-press home (3-button nav) or swipe up from a bottom corner (gesture nav) opens a small bottom box: type or tap the mic (system speech-to-text through `RecognizerIntent`), then **Go**. The box closes and the agent starts on the app that was open behind it (`start(task, fromCurrentScreen = true)`, no jump to home), so "isko summarize karo" or "is chat mein reply likho" work on the current screen. If a task is running, the box shows its status and **Stop**; if the agent is waiting on you, it shows the same **Continue / Allow / Deny** buttons or takes your reply.
   - Design choice: an ASSIST activity instead of a full `VoiceInteractionService`. It needs no extra permission, never gets the system's assist screenshot/structure (the accessibility layer already reads the screen, through the safety gate), and is ~170 lines. A `VoiceInteractionService` (overlay session, hotword) is a later option.
 
-### Providers (v0.2)
+### Providers: removed in v0.5
 
-- `LlmClient` interface with two implementations: `ClaudeClient` (Messages API) and `GeminiClient` (Gemini `generateContent` REST, `x-goog-api-key`, default `gemini-3.8-flash`).
-- The agent loop speaks one format (Claude Messages shape). `GeminiClient` converts it: `system` to `systemInstruction`, tools to `functionDeclarations` (JSON-schema keywords Gemini doesn't take are dropped), `tool_use`/`tool_result` to `functionCall`/`functionResponse` (matched by `id`), images to `inlineData`, effort to `thinkingConfig.thinkingLevel`. Responses come back as Claude-shaped blocks; each original Gemini part is kept and replayed verbatim so thought signatures survive (Gemini 3 rejects function-calling turns without them). Finish reasons map to `tool_use` / `end_turn` / `max_tokens` / `refusal`.
-- The safety gate sits before both, so redaction, hand-off and Allow/Deny are identical for each provider. The provider is fixed for the length of a task.
+v0.2 to v0.4 could also use Claude or Gemini with the user's own API key. v0.5 removes both
+clients and the key storage; the on-phone model is the only one. On first start after the update,
+`Settings` deletes any saved key, its Android Keystore entry and the old provider preferences.
+The loop still speaks the Messages-style format internally, and `LocalClient` converts it.
+
+### When the model can't do a task (v0.5)
+
+`GiveUp` (pure logic, checked off-device) stops the loop instead of retrying forever when:
+3 phone actions in a row fail; the same action repeats 3 times on an unchanged screen; the model
+replies twice in a row without calling a tool; the step limit is reached (25 by default); the reply
+is cut off; the engine fails; or the model calls `finish` with `success=false`. A reply without a
+tool call is never reported as done: the first one gets a nudge, the second one stops the task.
+The report says the task, why it stopped, where (app and the first text near the top of the
+screen), the last 4 steps and the model's note, and goes to the chat as a "Couldn't finish" card
+and to a high-priority notification. Nothing is tapped after that.
 
 ### On-device model (v0.4)
 
@@ -136,7 +150,7 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
         │                          ▼
         │                 redacted <screen> text (+ optional JPEG)
         │                          ▼
-        │                  ClaudeClient.send(history)
+        │                  LocalClient.createMessage(history)
         │                          ▼
         │                   tool_use: tap [12]
         │                          ▼
@@ -146,7 +160,7 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 
 ## 4. Secrets and storage
 
-- API key: encrypted with an AES-256-GCM key that lives in Android Keystore (non-exportable); ciphertext in app-private SharedPreferences. Never logged, never in source.
+- No API key since v0.5. The model file sits in app-private storage; the engine listens only on 127.0.0.1 with a random per-start key kept in an owner-only file.
 - Network: only `https://api.anthropic.com`. No analytics, no other servers.
 - Logs: in-memory only, redacted the same way as model input.
 - Backup disabled (`allowBackup=false`) so the encrypted prefs don't leave the device.
@@ -159,7 +173,7 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 | Model pays / sends on its own | Code-level confirmation on final-action taps; payment screens are handoffs. |
 | Malicious text on a web page or message tells the agent to do something | Screen text is data; all risky actions still hit L2 confirmations. |
 | Someone else grabs your phone and uses the agent | Agent only runs from the app's own chat; Android lock screen still applies. (v0.2: biometric prompt before each task.) |
-| API key theft from storage | Keystore-backed encryption, no backup. |
+| Another app talking to the local engine | Loopback only, random key per start, owner-only key file. |
 | Runaway loop burns API credit | Step cap, repetition detector, Stop always visible. |
 
 ## 6. Known limits of v0.1
@@ -170,15 +184,11 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - No background scheduling yet; tasks start from the chat or the assistant box.
 - Phone makers can change the long-press gesture (some Samsung phones map side-key long-press to Bixby; set it under *Advanced features > Side key*).
 
-## 7. Build and test status (v0.4.0)
+## 7. Build and test status (v0.5.0)
 
-- Built here into `dist/PhoneAgent-0.4.0-debug.apk`, also committed as `apk/PhoneAgent-0.4.0.apk` (same debug key as every earlier version, so it installs over them; the APK now holds arm64 code only, which every recent phone has) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Android Gradle Plugin build (`./gradlew assembleDebug`) was not run; the Gradle files are standard and should build in Android Studio.
-- Compiled against the Android 14 framework classes (Robolectric `android-all`), which also contain hidden APIs, so a stray hidden-API call would not have failed the build. Calls to API 30+ (screenshots, IME enter, window metrics) are guarded by `SDK_INT` checks.
-- `tools/offline-build/SafetyGateCheck.kt`: 18 plain-JVM checks of the gate (OTP and card masking, secret-field detection, hard and soft screens, no typing into secret fields, approval for Pay / Book / Place order / Send) plus 9 checks of the Gemini format conversion and 11 checks of the blocker-app logic (v0.3). Plus 25 checks of the on-device model code (quant picking, repo names, RAM sizing, request/response conversion and trimming, GGUF and SHA-256 checks) and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model through `LocalServer` and `LocalClient` (start on loopback, key required, Claude-shaped reply, prompt cache reused, clean stop). All 69 pass. A real Qwen3 model could not be downloaded on the build machine, so answer quality and speed on the phone are not measured.
-- v0.1.0 was installed on a phone by the user; the run stopped at the Claude API with "credit balance is too low", so the agent loop on a device is still unverified. The Gemini path has not been run against the live API (no key on the build machine).
-- v0.2.0 was installed; the user found IRCTC refuses login while the service is on, which v0.3 addresses (untested on a device).
-- v0.4: not yet run on a phone. Open risks: whether Samsung's build lets the app run the engine binary (it should: this is how Termux works), real speed and heat, and how often a 1.7B model completes multi-step tasks.
-- **Not tested end to end on a phone.** Accessibility behaviour, gestures, notifications and the assistant box need a real device run.
+- Built here into `dist/PhoneAgent-0.5.0-debug.apk`, also committed as `apk/PhoneAgent-0.5.0.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.4.0.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+- `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
+- Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 
 ## 8. Roadmap
 
