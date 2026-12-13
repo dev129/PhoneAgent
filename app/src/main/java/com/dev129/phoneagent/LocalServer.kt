@@ -26,6 +26,13 @@ class LocalServer(
     @Volatile private var proc: Process? = null
     @Volatile private var endpoint: Endpoint? = null
     @Volatile private var running: Config? = null
+    /** True from a new engine start until [takeFreshStart] is called (used to restore the saved prompt cache once). */
+    @Volatile private var fresh = false
+
+    fun takeFreshStart(): Boolean { val f = fresh; fresh = false; return f }
+
+    /** Where the engine may save and restore its prompt cache (llama.cpp --slot-save-path). */
+    val slotDir: File get() = File(workDir, "slots")
     private val logTail = ArrayDeque<String>()
 
     val isRunning: Boolean get() = proc?.isAlive == true
@@ -46,7 +53,8 @@ class LocalServer(
         keyFile.writeText(key)
         keyFile.setReadable(false, false); keyFile.setReadable(true, true)
         val port = freePort()
-        val cmd = launcher + listOf(binary.absolutePath) + args(cfg, port, keyFile)
+        slotDir.mkdirs()
+        val cmd = launcher + listOf(binary.absolutePath) + args(cfg, port, keyFile, slotDir)
         val pb = ProcessBuilder(cmd).directory(workDir).redirectErrorStream(true)
         pb.environment()["HOME"] = workDir.absolutePath
         pb.environment()["TMPDIR"] = workDir.absolutePath
@@ -88,6 +96,7 @@ class LocalServer(
         val e = Endpoint(base, key)
         endpoint = e
         running = cfg
+        fresh = true
         return e
     }
 
@@ -100,7 +109,7 @@ class LocalServer(
     }
 
     companion object {
-        fun args(cfg: Config, port: Int, keyFile: File): List<String> = listOf(
+        fun args(cfg: Config, port: Int, keyFile: File, slotDir: File? = null): List<String> = listOf(
             "-m", cfg.modelPath,
             "--host", "127.0.0.1", "--port", port.toString(),
             "--api-key-file", keyFile.absolutePath,
@@ -110,7 +119,24 @@ class LocalServer(
             "-np", "1",                      // one conversation at a time
             "--no-ui",                       // no built-in chat page
             "--no-warmup",
-        )
+        ) + (if (slotDir != null) listOf("--slot-save-path", slotDir.absolutePath + "/") else emptyList())
+
+        /**
+         * Saves or restores the engine's prompt cache (slot 0) to/from [filename] in the slot dir.
+         * Restoring the cached system prompt and tool list skips about 2000 tokens of reading on the
+         * first step after the engine starts. Returns false on any failure; callers just carry on.
+         */
+        fun slotAction(ep: Endpoint, action: String, filename: String): Boolean = try {
+            val c = URL("${ep.baseUrl}/slots/0?action=$action").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true
+            c.connectTimeout = 2_000; c.readTimeout = 60_000
+            c.setRequestProperty("content-type", "application/json")
+            c.setRequestProperty("authorization", "Bearer ${ep.apiKey}")
+            try {
+                c.outputStream.use { it.write(org.json.JSONObject().put("filename", filename).toString().toByteArray()) }
+                c.responseCode in 200..299
+            } finally { c.disconnect() }
+        } catch (e: Exception) { false }
 
         /** code is the HTTP status or -1; [blocked] means Android itself refused the request. */
         data class Health(val code: Int, val error: String? = null, val blocked: Boolean = false)

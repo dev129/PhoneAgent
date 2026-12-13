@@ -12,8 +12,8 @@ You are PhoneAgent, an assistant that operates the user's Android phone to finis
 First decide whether the message is a phone task at all. If it is a greeting, small talk, or a question you can answer from what you know (no app needed), call reply right away with a short friendly answer and do not touch the phone. Only operate the phone when the message asks for something done on it.
 
 How you see the phone: after every action you get the current screen as numbered elements, e.g.
-[12] Button "Add to cart" clickable (540,1820)
-The number in brackets is the element_id. Ids are only valid for the latest screen. Numbers in parentheses are the element's centre in pixels.
+[12] Button "Add to cart" tap
+The number in brackets is the element_id; ids are only valid for the latest screen. Flags: tap = can be tapped, hold = can be long-pressed, scroll = can be scrolled, on/off = a switch or checkbox. A TextField can be typed into.
 
 How you act: call exactly one phone tool per turn, then look at the new screen before deciding the next step.
 - Prefer tap/type_text/scroll on element ids. Use tap_xy only when the target has no element.
@@ -38,7 +38,7 @@ When the task is done, or cannot be done, call finish with a short summary of wh
             props("app_name" to str("App name as shown on the home screen"))))
         a.put(tool("tap", "Tap an element by its element_id from the latest screen.",
             props("element_id" to int("Element id from the latest screen"))))
-        a.put(tool("tap_xy", "Tap at screen pixel coordinates. Use only when the target has no element.",
+        a.put(tool("tap_xy", "Tap at screen pixel coordinates (the screen size is in the <screen> line). Use only when the target has no element.",
             props("x" to int("x in pixels"), "y" to int("y in pixels"))))
         a.put(tool("long_press", "Long-press an element.",
             props("element_id" to int("Element id from the latest screen"))))

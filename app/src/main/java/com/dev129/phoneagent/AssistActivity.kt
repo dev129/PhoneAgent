@@ -86,6 +86,8 @@ class AssistActivity : Activity() {
         super.onResume()
         refresh()
         input.requestFocus()
+        // You're about to type a task: get the model ready in the background.
+        try { app.localEngine.warmUp() } catch (_: Throwable) {}
     }
 
     /** Shows what the agent is doing, or what it is waiting on you for. */

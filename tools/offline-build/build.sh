@@ -20,8 +20,8 @@ KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.
 DX="$(command -v dx || command -v dalvik-exchange)"
 # ASM (Maven Central org.ow2.asm:asm + asm-tree 9.x) for Desugar.java, which turns Java 8 lambdas into classes
 ASM_CP="${ASM_CP:-$HOME/.m2/repository/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar:$HOME/.m2/repository/org/ow2/asm/asm-tree/9.7.1/asm-tree-9.7.1.jar}"
-VERSION_NAME="${VERSION_NAME:-0.5.5}"
-VERSION_CODE="${VERSION_CODE:-10}"
+VERSION_NAME="${VERSION_NAME:-0.5.6}"
+VERSION_CODE="${VERSION_CODE:-11}"
 OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
 
 rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}

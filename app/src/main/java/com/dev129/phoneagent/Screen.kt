@@ -20,7 +20,8 @@ class UiElement(
     fun describe(): String {
         val f = if (flags.isEmpty()) "" else " " + flags.joinToString(" ")
         val l = if (label.isEmpty()) "" else " \"$label\""
-        return "[$id] $role$l$f (${bounds.centerX()},${bounds.centerY()})"
+        // No pixel positions: tap acts on the id, and coordinates cost many tokens per element.
+        return "[$id] $role$l$f"
     }
 }
 
@@ -55,7 +56,7 @@ class Screen(
 
     /** The redacted text the model sees. */
     fun toPromptText(): String = buildString {
-        append("<screen app=\"").append(appLabel).append("\" package=\"").append(pkg)
+        append("<screen app=\"").append(appLabel)
             .append("\" size=\"").append(width).append('x').append(height).append("\"")
         if (keyboardVisible) append(" keyboard=\"open\"")
         append(">\n")

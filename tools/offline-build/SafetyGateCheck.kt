@@ -172,6 +172,7 @@ private fun localChecks() {
     check("local: no images sent", !o.toString().contains("xxx"))
     val toolMsgs = (0 until om.length()).map { om.getJSONObject(it) }.filter { it.optString("role") == "tool" }
     check("local: tool results become tool messages", toolMsgs.size == 4 && toolMsgs[0].optString("tool_call_id") == "t1")
+    check("local: only the newest screen in full", !toolMsgs[2].optString("content").contains("line two"))
     check("local: old screens trimmed", !toolMsgs[0].optString("content").contains("line two") && toolMsgs[3].optString("content").contains("Screen 4 line two"))
     check("local: first task screen trimmed once old", om.getJSONObject(1).optString("content").contains("open YouTube") && !om.getJSONObject(1).optString("content").contains("Home screen"))
     val tc = om.getJSONObject(2).optJSONArray("tool_calls")?.optJSONObject(0)
@@ -231,6 +232,17 @@ private fun liveLocalCheck() {
         check("live: usage counted", r.optJSONObject("usage")?.let { it.optLong("input_tokens") + it.optLong("cache_read_input_tokens") } ?: 0 > 500)
         val r2 = client.createMessage(body)
         check("live: prompt cache reused", (r2.optJSONObject("usage")?.optLong("cache_read_input_tokens") ?: 0) > 500)
+        // Warm-up + saved prompt cache survives an engine restart.
+        check("live: prefill", client.prefill(Tools.SYSTEM_PROMPT, Tools.definitions()))
+        check("live: prompt cache saved", LocalServer.slotAction(ep, "save", "prefix-test.bin") && java.io.File(server.slotDir, "prefix-test.bin").length() > 0)
+        server.stop()
+        val ep2 = server.ensure(LocalServer.Config(model, 2048, 4), timeoutMs = 300_000)
+        check("live: fresh start seen once", server.takeFreshStart() && !server.takeFreshStart())
+        check("live: prompt cache restored", LocalServer.slotAction(ep2, "restore", "prefix-test.bin"))
+        val r3 = LocalClient({ ep2 }, maxOutputTokens = 24).createMessage(body)
+        val cached3 = r3.optJSONObject("usage")?.optLong("cache_read_input_tokens") ?: 0
+        println("     after restart: ${cached3} tokens from the saved cache")
+        check("live: restored cache used after restart", cached3 > 500)
     } catch (e: Exception) {
         check("live: engine run (" + e.message + ")\n" + server.lastLog(), false)
     } finally {

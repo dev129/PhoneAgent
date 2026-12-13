@@ -217,9 +217,18 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - The engine is started with `--no-ui` (`--no-webui` is deprecated in the bundled llama.cpp).
 - `SmallTalk.reply` answers pure greetings and thanks without the model or the phone. The `reply` tool lets the model answer a question or small talk in chat; it ends the turn and is shown as a normal chat bubble, not "Couldn't finish".
 
-## 7. Build and test status (v0.5.5)
+## 6g. Speed (v0.5.6)
 
-- Built here into `dist/PhoneAgent-0.5.5-debug.apk`, also committed as `apk/PhoneAgent-0.5.5.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.4.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+On the phone's CPU, reading the prompt is the slow part (about 2000 tokens of system prompt and tools, plus each screen). Changes:
+- Screen text: no pixel positions or package name; flags shortened to tap/hold/scroll/on/off; plain text that only repeats its tappable parent's label is dropped; at most 150 elements and 80 characters per label.
+- `LocalClient` keeps only the newest screen in full (`keepScreens = 1`). Older screens become their first line, so the trimmed point is always just before the end and the engine's prompt cache stays valid for everything before it.
+- Warm-up: tapping the task box (main screen) or opening the assistant starts the engine and reads the system prompt and tools into its cache (`LocalClient.prefill`).
+- That cache is saved with llama.cpp's `--slot-save-path` (`/slots/0?action=save`) under a name hashed from the model, engine, context size, prompt and tools, and restored on every new engine start, so the first step after the model was unloaded skips those ~2000 tokens. Checked live under qemu: 1968 tokens came from the restored file after a restart.
+- The engine stays loaded 5 minutes after a task (was 3).
+
+## 7. Build and test status (v0.5.6)
+
+- Built here into `dist/PhoneAgent-0.5.6-debug.apk`, also committed as `apk/PhoneAgent-0.5.6.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.5.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
 - `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
 - Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 

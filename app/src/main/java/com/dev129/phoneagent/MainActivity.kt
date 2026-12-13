@@ -191,6 +191,9 @@ class MainActivity : Activity(), AgentLog.Listener, ModelSetup.Listener {
             maxLines = 5
             imeOptions = EditorInfo.IME_ACTION_SEND
         }
+        // Tapping the task box gets the model ready in the background, so the first step is quicker.
+        input.setOnFocusChangeListener { _, has -> if (has) try { app.localEngine.warmUp() } catch (_: Throwable) {} }
+        input.setOnClickListener { try { app.localEngine.warmUp() } catch (_: Throwable) {} }
         bar.addView(input, ui.lp(0, WRAP_CONTENT, weight = 1f, end = 8))
         sendButton = ui.iconButton(R.drawable.ic_send, "Send", ui.onPrimary, ui.primary, 48) { onSendOrStop() }
         bar.addView(sendButton)

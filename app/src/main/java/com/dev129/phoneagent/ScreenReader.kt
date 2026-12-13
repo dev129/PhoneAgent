@@ -7,8 +7,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Flattens the accessibility tree into numbered, redacted elements. */
 object ScreenReader {
 
-    private const val MAX_ELEMENTS = 250
-    private const val MAX_LABEL = 100
+    private const val MAX_ELEMENTS = 150
+    private const val MAX_LABEL = 80
 
     fun read(
         root: AccessibilityNodeInfo,
@@ -32,7 +32,7 @@ object ScreenReader {
         var truncated = false
         var nextId = 1
 
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+        fun visit(node: AccessibilityNodeInfo, depth: Int, parentLabel: String) {
             if (depth > 60) return
             if (!node.isVisibleToUser) return
 
@@ -50,8 +50,12 @@ object ScreenReader {
             // Unredacted text only for on-device classification; secret field contents are never kept.
             if (!secret) raw.append(text).append(' ').append(desc).append(' ').append(hint).append('\n')
 
-            val interesting = node.isClickable || node.isLongClickable || editable ||
-                node.isScrollable || node.isCheckable || text.isNotBlank() || desc.isNotBlank()
+            val actionable = node.isClickable || node.isLongClickable || editable || node.isScrollable || node.isCheckable
+            val ownText = (text.ifBlank { desc }).trim()
+            // A plain text inside a tappable row whose label already shows it adds nothing but tokens.
+            val repeatsParent = !actionable && ownText.length >= 2 && parentLabel.contains(ownText.replace('"', '\''))
+            val interesting = !repeatsParent && (actionable || text.isNotBlank() || desc.isNotBlank())
+            var labelForChildren = parentLabel
 
             if (interesting) {
                 if (out.size >= MAX_ELEMENTS) {
@@ -64,15 +68,16 @@ object ScreenReader {
                             secret -> "[hidden ${fieldKind(checkLabel)} field]"
                             else -> buildLabel(node, text, desc, hint)
                         }
+                        // Short flags: every word here is read by the model on every step.
                         val flags = ArrayList<String>(6)
-                        if (node.isClickable) flags += "clickable"
-                        if (node.isLongClickable) flags += "long-clickable"
-                        if (editable) flags += "editable"
-                        if (node.isScrollable) flags += "scrollable"
-                        if (node.isCheckable) flags += if (node.isChecked) "checked" else "unchecked"
+                        if (node.isClickable && !editable) flags += "tap"
+                        if (node.isLongClickable) flags += "hold"
+                        if (node.isScrollable) flags += "scroll"
+                        if (node.isCheckable) flags += if (node.isChecked) "on" else "off"
                         if (node.isSelected) flags += "selected"
-                        if (node.isFocused) flags += "focused"
+                        if (node.isFocused && editable) flags += "focused"
                         if (!node.isEnabled) flags += "disabled"
+                        if ((node.isClickable || node.isLongClickable) && !secret) labelForChildren = label
                         out += UiElement(
                             id = nextId++,
                             role = roleOf(node),
@@ -91,10 +96,10 @@ object ScreenReader {
             }
             for (i in 0 until node.childCount) {
                 val c = node.getChild(i) ?: continue
-                visit(c, depth + 1)
+                visit(c, depth + 1, labelForChildren)
             }
         }
-        visit(root, 0)
+        visit(root, 0, "")
 
         return Screen(
             pkg = pkg,

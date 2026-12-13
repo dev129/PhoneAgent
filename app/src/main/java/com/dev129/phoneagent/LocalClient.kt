@@ -18,7 +18,7 @@ import java.net.URL
  */
 class LocalClient(
     private val endpoint: () -> LocalServer.Endpoint,
-    private val keepScreens: Int = 2,
+    private val keepScreens: Int = 1, // one full screen: older ones become a line, so the cached prompt stays valid
     private val maxOutputTokens: Int = 400,
 ) : LlmClient {
 
@@ -57,6 +57,18 @@ class LocalClient(
             }
             return out
         }
+    }
+
+    /**
+     * Reads the system prompt and tool list into the engine's cache ahead of the first task, so the
+     * first step only has to read the task and the screen. Returns true if the engine answered.
+     */
+    fun prefill(system: String, tools: JSONArray): Boolean {
+        val ep = endpoint()
+        val body = JSONObject().put("system", system).put("tools", tools)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Ready.")))
+        val req = toOpenAi(body).put("max_tokens", 1)
+        return post(ep, req).first in 200..299
     }
 
     private fun post(ep: LocalServer.Endpoint, req: JSONObject): Pair<Int, String> {
