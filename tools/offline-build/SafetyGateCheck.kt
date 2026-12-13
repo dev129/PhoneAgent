@@ -67,6 +67,11 @@ private fun downloadChecks() {
     check("exit record: not responding is logged", CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_ANR) != null)
     check("exit record: normal exit is not", CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_EXIT_SELF) == null &&
         CrashLog.exitKind(android.app.ApplicationExitInfo.REASON_USER_REQUESTED) == null)
+    check("chat: Hi gets a chat answer", SmallTalk.reply("Hi") != null && SmallTalk.reply("hello bhai!") != null && SmallTalk.reply("thanks") != null)
+    check("chat: a task is not small talk", SmallTalk.reply("Hi, open YouTube") == null && SmallTalk.reply("open chrome") == null && SmallTalk.reply("ok google maps kholo") == null)
+    check("tools: reply tool exists", (0 until Tools.definitions().length()).any { Tools.definitions().getJSONObject(it).getString("name") == "reply" })
+    check("engine args: no deprecated flag", !LocalServer.args(LocalServer.Config("m", 512, 2), 1, java.io.File("k")).contains("--no-webui"))
+    check("health: nothing listening is not 'blocked'", LocalServer.check("http://127.0.0.1:1").let { it.code == -1 && !it.blocked })
 }
 
 /** "Couldn't do it" rules: the agent stops cleanly instead of looping, and says why and where. */

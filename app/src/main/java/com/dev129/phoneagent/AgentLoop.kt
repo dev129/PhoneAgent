@@ -92,6 +92,11 @@ class AgentLoop(
         inTokens = 0; outTokens = 0; cacheReadTokens = 0; cacheWriteTokens = 0
         giveUp.reset()
         try {
+            // "Hi", "thanks" and the like are chat, not phone tasks: answer at once, without the model or the phone.
+            SmallTalk.reply(taskText)?.let { answer ->
+                log.add(AgentLog.Kind.AGENT, answer)
+                return
+            }
             if (!settings.modelReady) throw Stopped("Download the AI model first: open Settings > AI model.")
             if (AgentAccessibilityService.instance == null) {
                 throw Stopped("Turn on PhoneAgent in Settings > Accessibility first.")
@@ -160,6 +165,13 @@ class AgentLoop(
                     }
                     val name = tu.getString("name")
                     val input = tu.optJSONObject("input") ?: JSONObject()
+                    if (name == "reply") {
+                        finished = true
+                        val text = input.optString("text").trim().ifEmpty { "Bolo, kya karna hai?" }
+                        log.add(AgentLog.Kind.AGENT, text)
+                        notifier.done(text)
+                        return@forEachIndexed
+                    }
                     if (name == "finish") {
                         finished = true
                         val summary = input.optString("summary").trim()
@@ -519,7 +531,7 @@ class AgentLoop(
 
     private companion object {
         /** Tools that don't touch the phone, so they don't count toward "stuck". */
-        val NOT_PHONE_ACTIONS = setOf("wait", "read_screen", "ask_user", "handoff_to_user")
+        val NOT_PHONE_ACTIONS = setOf("wait", "read_screen", "ask_user", "handoff_to_user", "reply")
         val FAILED = Regex("may have failed|failed\\.|Could not|Unknown element_id", RegexOption.IGNORE_CASE)
         val MESSAGE_FIELD = Regex("(message|reply|comment|post|tweet|chat|caption|सन्देश|संदेश)", RegexOption.IGNORE_CASE)
     }

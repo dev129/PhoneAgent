@@ -12,7 +12,7 @@ key the old version had saved.
 ## 2. Install the APK
 
 1. Easiest: install it through Obtainium (see the README), which also gives one-tap updates. Or
-   download `apk/PhoneAgent-0.5.4.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
+   download `apk/PhoneAgent-0.5.5.apk` from the repo. If it downloads as `.bin`, rename it to `.apk`.
    - Already have an older version? Install over it; your accessibility switch and model stay.
 2. Open it. Android asks to allow installs from that app (Files / Drive / Chrome): allow it.
 3. Play Protect may say the app is from an unknown developer. Tap **More details > Install anyway**. (It is a debug build signed with a throwaway key, so this warning is expected.)
@@ -154,5 +154,7 @@ Free. The one-time model download is 1.1 GB (or 2.5 GB for 4B); after that it co
 0.5.3 fixes the real cause of the Download error in 0.5.2 (`NoSuchMethodError: ... LambdaMetafactory.metafactory`): the build now turns every Java 8 lambda into a plain class that Android can run.
 
 0.5.4: an error while a task runs, or while reading a screen change, now shows as a message in the chat and goes in the crash log, instead of closing the app.
+
+0.5.5: the on-device model works again. Android blocks plain http by default, which also blocked the app from talking to its own engine on 127.0.0.1, so every task waited 3 minutes and said "The model took too long to load". Now only 127.0.0.1 is allowed over plain http. "Hi", "thanks" and similar messages get a chat answer straight away, and the model can answer a question in chat (the reply tool) instead of treating it as a phone task.
 
 If PhoneAgent ever closes or freezes, open it again: a red card says so, with **Share log**. The log has only error details, the app version and your phone model, nothing you typed. You can also find it in Settings > About > Share crash log.

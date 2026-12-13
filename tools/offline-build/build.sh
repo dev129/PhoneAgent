@@ -20,8 +20,8 @@ KCP="$K/kotlin-compiler-embeddable-2.1.0.jar:$KSTD:$K/kotlin-script-runtime-2.1.
 DX="$(command -v dx || command -v dalvik-exchange)"
 # ASM (Maven Central org.ow2.asm:asm + asm-tree 9.x) for Desugar.java, which turns Java 8 lambdas into classes
 ASM_CP="${ASM_CP:-$HOME/.m2/repository/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar:$HOME/.m2/repository/org/ow2/asm/asm-tree/9.7.1/asm-tree-9.7.1.jar}"
-VERSION_NAME="${VERSION_NAME:-0.5.4}"
-VERSION_CODE="${VERSION_CODE:-9}"
+VERSION_NAME="${VERSION_NAME:-0.5.5}"
+VERSION_CODE="${VERSION_CODE:-10}"
 OUT="$ROOT/dist/PhoneAgent-$VERSION_NAME-debug.apk"
 
 rm -rf "$B"; mkdir -p "$B"/{res,gen,classes,dex,std,test}
@@ -39,6 +39,10 @@ for perm in INTERNET ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE 
 done
 grep -q 'android:name=".DownloadService"' "$SRC/AndroidManifest.xml" && grep -q 'foregroundServiceType="dataSync"' "$SRC/AndroidManifest.xml" \
   || { echo "manifest is missing the DownloadService with foregroundServiceType=dataSync" >&2; exit 1; }
+grep -q 'android:networkSecurityConfig="@xml/network_security_config"' "$SRC/AndroidManifest.xml" \
+  && grep -q 'cleartextTrafficPermitted="true"' "$SRC/res/xml/network_security_config.xml" \
+  && grep -q '>127.0.0.1<' "$SRC/res/xml/network_security_config.xml" \
+  || { echo "plain http to the engine on 127.0.0.1 is not allowed by the network security config" >&2; exit 1; }
 echo "manifest permissions ok"
 
 echo "2/6 kotlin"

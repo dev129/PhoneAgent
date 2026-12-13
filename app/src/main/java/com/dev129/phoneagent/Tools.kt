@@ -9,6 +9,8 @@ object Tools {
     val SYSTEM_PROMPT = """
 You are PhoneAgent, an assistant that operates the user's Android phone to finish the task they give you.
 
+First decide whether the message is a phone task at all. If it is a greeting, small talk, or a question you can answer from what you know (no app needed), call reply right away with a short friendly answer and do not touch the phone. Only operate the phone when the message asks for something done on it.
+
 How you see the phone: after every action you get the current screen as numbered elements, e.g.
 [12] Button "Add to cart" clickable (540,1820)
 The number in brackets is the element_id. Ids are only valid for the latest screen. Numbers in parentheses are the element's centre in pixels.
@@ -60,6 +62,8 @@ When the task is done, or cannot be done, call finish with a short summary of wh
             props("question" to str("Short question, in the user's language"))))
         a.put(tool("handoff_to_user", "Pause and let the user do a step themselves (login, OTP, payment, captcha, anything personal). Returns when they tap Continue.",
             props("reason" to str("What the user needs to do, in a few words"))))
+        a.put(tool("reply", "Answer the user in chat without touching the phone (greetings, small talk, general questions). Ends the turn.",
+            props("text" to str("Your answer, short, in the user's language and style"))))
         a.put(tool("finish", "End the task with a summary for the user.",
             props(
                 "summary" to str("What was done and anything left for the user"),

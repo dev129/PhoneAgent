@@ -62,6 +62,7 @@ class LocalServer(
         }, "llama-server-log").apply { isDaemon = true; start() }
 
         val base = "http://127.0.0.1:$port"
+        var listeningSince = 0L
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
             if (!p.isAlive) {
@@ -70,7 +71,17 @@ class LocalServer(
                 throw IOException("The on-device engine stopped while loading (exit ${p.exitValue()}).\n" + lastLog(6))
             }
             if (cancelled()) { stop(); throw IOException("cancelled") }
-            if (health(base) == 200) break
+            val h = check(base)
+            if (h.code == 200) break
+            if (h.blocked) {
+                // Android refused the connection itself (e.g. its plain-http rule): waiting won't help.
+                stop(); throw IOException("The app couldn't talk to its own engine: ${h.error}")
+            }
+            if (listeningSince == 0L && lastLog(40).contains("listening on")) listeningSince = System.currentTimeMillis()
+            if (listeningSince > 0 && System.currentTimeMillis() - listeningSince > 20_000) {
+                // The engine says it is up but the health check still fails: report why instead of waiting minutes.
+                stop(); throw IOException("The engine started but the app can't reach it (${h.error ?: "status ${h.code}"}).\n" + lastLog(4))
+            }
             if (System.currentTimeMillis() > deadline) { stop(); throw IOException("The model took too long to load.\n" + lastLog(6)) }
             Thread.sleep(500)
         }
@@ -97,15 +108,26 @@ class LocalServer(
             "-c", cfg.contextTokens.toString(),
             "-t", cfg.threads.toString(),
             "-np", "1",                      // one conversation at a time
-            "--no-webui",
+            "--no-ui",                       // no built-in chat page
             "--no-warmup",
         )
 
-        fun health(base: String): Int = try {
+        /** code is the HTTP status or -1; [blocked] means Android itself refused the request. */
+        data class Health(val code: Int, val error: String? = null, val blocked: Boolean = false)
+
+        fun check(base: String): Health = try {
             val c = URL("$base/health").openConnection() as HttpURLConnection
             c.connectTimeout = 1000; c.readTimeout = 2000
-            try { c.responseCode } finally { c.disconnect() }
-        } catch (e: IOException) { -1 }
+            try { Health(c.responseCode) } finally { c.disconnect() }
+        } catch (e: java.net.UnknownServiceException) {
+            Health(-1, e.message ?: "blocked by Android", blocked = true)
+        } catch (e: SecurityException) {
+            Health(-1, e.message ?: "blocked by Android", blocked = true)
+        } catch (e: IOException) {
+            Health(-1, "${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        fun health(base: String): Int = check(base).code
 
         private fun freePort(): Int = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
 

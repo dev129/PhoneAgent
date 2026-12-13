@@ -210,9 +210,16 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - The same guard wraps the accessibility event handler (main thread, every screen change), the chat message listeners, the notification button receiver and the engine's idle-stop timer.
 - 0.5.1 crash records in the log (Kotlin `split` in `Blockers.parseExtra` from the accessibility service) were the lambda problem fixed in 0.5.3; 0.5.3's dex has no `LambdaMetafactory` reference.
 
-## 7. Build and test status (v0.5.4)
+## 6f. Talking to the engine, and chat replies (v0.5.5)
 
-- Built here into `dist/PhoneAgent-0.5.4-debug.apk`, also committed as `apk/PhoneAgent-0.5.4.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.3.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+- Android (targetSdk 28+) refuses plain http unless the app allows it, and that covers 127.0.0.1 too. `res/xml/network_security_config.xml` allows plain http to 127.0.0.1 and localhost only; every other address stays https-only. `build.sh` fails if the manifest or the file loses this.
+- `LocalServer.ensure` no longer waits out the 3-minute timeout when the engine is up but unreachable: an Android refusal (`UnknownServiceException`) fails at once with its message, and if the engine has logged "listening on" but `/health` still fails for 20 s, it fails with the last health error.
+- The engine is started with `--no-ui` (`--no-webui` is deprecated in the bundled llama.cpp).
+- `SmallTalk.reply` answers pure greetings and thanks without the model or the phone. The `reply` tool lets the model answer a question or small talk in chat; it ends the turn and is shown as a normal chat bubble, not "Couldn't finish".
+
+## 7. Build and test status (v0.5.5)
+
+- Built here into `dist/PhoneAgent-0.5.5-debug.apk`, also committed as `apk/PhoneAgent-0.5.5.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.4.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
 - `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
 - Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 
