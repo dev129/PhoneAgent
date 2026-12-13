@@ -204,9 +204,15 @@ AccessibilityService ─► ScreenReader ─► SafetyGate.classify
 - Fix: `tools/offline-build/Desugar.java` (ASM) rewrites every such call site into a generated class with a static `create` factory before dexing (72 sites in the stdlib), and opens private lambda bodies to package access. The build then fails if `classes.dex` still names `LambdaMetafactory`, `StringConcatFactory` or `CallSite`.
 - A Gradle build uses D8, which does the same desugaring itself.
 
-## 7. Build and test status (v0.5.3)
+## 6e. Errors never close the app (v0.5.4)
 
-- Built here into `dist/PhoneAgent-0.5.3-debug.apk`, also committed as `apk/PhoneAgent-0.5.3.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.2.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
+- The task loop caught only `Exception`, so an `Error` (NoSuchMethodError, OutOfMemoryError, StackOverflowError) on the task thread went to the default handler and closed the app. It now catches `Throwable`, shows the error in the chat and logs it.
+- The same guard wraps the accessibility event handler (main thread, every screen change), the chat message listeners, the notification button receiver and the engine's idle-stop timer.
+- 0.5.1 crash records in the log (Kotlin `split` in `Blockers.parseExtra` from the accessibility service) were the lambda problem fixed in 0.5.3; 0.5.3's dex has no `LambdaMetafactory` reference.
+
+## 7. Build and test status (v0.5.4)
+
+- Built here into `dist/PhoneAgent-0.5.4-debug.apk`, also committed as `apk/PhoneAgent-0.5.4.apk` (same debug key as every earlier version, so it installs over them; `apk/PhoneAgent-0.5.3.apk` stays for one more version so old Obtainium links keep working) by `tools/offline-build/build.sh` (Kotlin 2.1 compiler, aapt2, dx, apksigner). Google's Maven was unreachable from the build machine, so the Gradle build was not run; the Gradle files are standard.
 - `tools/offline-build/SafetyGateCheck.kt`: 18 checks of the safety gate, 11 of the blocker-app logic, 25 of the on-device model code, 19 of the give-up rules and report (v0.5), and 6 live checks that run the real arm64 engine under qemu with a tiny random-weight Qwen3 model (start on loopback, key required, reply converted, prompt cache reused, clean stop). All pass.
 - Not verified: the new screens have not been seen on a device (no emulator on the build machine), and a real Qwen3 model's answer quality and speed on the S20 FE are not measured. The user installed 0.1.0 to 0.4.0 on the phone; the agent loop has not yet finished a task on a device.
 

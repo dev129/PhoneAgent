@@ -50,7 +50,7 @@ class LocalEngine(private val ctx: Context, private val settings: Settings) {
     /** Called when a task ends: keep the model loaded a little while for the next task. */
     fun scheduleIdleStop(minutes: Long = 3) {
         idleStop?.cancel(false)
-        idleStop = timer.schedule({ server.stop() }, minutes, TimeUnit.MINUTES)
+        idleStop = timer.schedule({ try { server.stop() } catch (_: Throwable) {} }, minutes, TimeUnit.MINUTES)
     }
 
     fun stopNow() { idleStop?.cancel(false); server.stop() }

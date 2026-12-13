@@ -8,6 +8,10 @@ import android.content.Intent
 class ControlReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = PhoneAgentApp.instance
+        try { handle(context, intent, app) } catch (e: Throwable) { app.crashLog.caught("notification button", e) }
+    }
+
+    private fun handle(context: Context, intent: Intent, app: PhoneAgentApp) {
         when (intent.action) {
             CONTINUE -> app.gate.press(UserGate.Answer.CONTINUE)
             SAFE_OVERRIDE -> app.gate.press(UserGate.Answer.SAFE_OVERRIDE)

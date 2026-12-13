@@ -34,12 +34,17 @@ class AgentLog {
         val e = Entry(fmt.format(Date()), kind, text)
         entries.add(e)
         while (entries.size > 500) entries.removeAt(0)
-        main.post { listeners.forEach { it.onEntry(e) } }
+        main.post { listeners.forEach { l -> safely { l.onEntry(e) } } }
     }
 
     fun status(s: String) {
         status = s
-        main.post { listeners.forEach { it.onStatus(s) } }
+        main.post { listeners.forEach { l -> safely { l.onStatus(s) } } }
+    }
+
+    /** A screen that fails to show one message logs the error instead of closing the app. */
+    private inline fun safely(block: () -> Unit) {
+        try { block() } catch (e: Throwable) { PhoneAgentApp.instance.crashLog.caught("showing a message", e) }
     }
 
     fun addListener(l: Listener) = listeners.add(l)

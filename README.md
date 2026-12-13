@@ -7,7 +7,7 @@ Logins and payments stay yours: password, OTP, PIN and card fields are hidden fr
 ## Install and auto-update (Obtainium)
 
 The latest APK always sits in the [`apk/`](apk) folder of this repo (the previous one stays for one more version so old links keep working).
-Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.5.3.apk
+Direct download: https://raw.githubusercontent.com/dev129/PhoneAgent/main/apk/PhoneAgent-0.5.4.apk
 
 One-time setup for one-tap updates:
 

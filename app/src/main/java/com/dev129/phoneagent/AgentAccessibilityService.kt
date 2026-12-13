@@ -38,8 +38,13 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEventAt = SystemClock.uptimeMillis()
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            maybeTurnOffFor(event.packageName?.toString())
+        // Runs on the app's main thread for every screen change: an error here must never close the app.
+        try {
+            if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                maybeTurnOffFor(event.packageName?.toString())
+            }
+        } catch (e: Throwable) {
+            PhoneAgentApp.instance.crashLog.caught("accessibility event", e)
         }
     }
 

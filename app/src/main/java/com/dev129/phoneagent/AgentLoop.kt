@@ -58,7 +58,14 @@ class AgentLoop(
         running = true
         stopReason = null
         log.add(AgentLog.Kind.USER, taskText)
-        executor.execute { runTask(taskText, fromCurrentScreen) }
+        executor.execute {
+            // An Error (not an Exception) escaping here would close the whole app, so catch everything.
+            try { runTask(taskText, fromCurrentScreen) } catch (e: Throwable) {
+                PhoneAgentApp.instance.crashLog.caught("task", e)
+                running = false
+                try { log.add(AgentLog.Kind.ERROR, "The task stopped because of an error (${e.javaClass.simpleName}: ${e.message}). A log is in Settings > About > Share crash log."); log.status("Idle") } catch (_: Throwable) {}
+            }
+        }
         return true
     }
 
@@ -187,7 +194,8 @@ class AgentLoop(
         } catch (e: ApiException) {
             cantFinish("the AI model on the phone had a problem: ${e.message ?: "engine error"}", null)
             engine.lastLog().takeIf { it.isNotBlank() }?.let { log.add(AgentLog.Kind.ERROR, "Engine log:\n" + it.takeLast(600)) }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e !is Exception) PhoneAgentApp.instance.crashLog.caught("task", e)
             if (stopReason != null) {
                 log.add(AgentLog.Kind.SYSTEM, stopReason!!)
                 notifier.done(stopReason!!)
@@ -195,8 +203,8 @@ class AgentLoop(
                 cantFinish("something went wrong (${e.javaClass.simpleName}: ${e.message})", null)
             }
         } finally {
-            logUsage()
-            engine.scheduleIdleStop()
+            try { logUsage() } catch (_: Throwable) {}
+            try { engine.scheduleIdleStop() } catch (_: Throwable) {}
             running = false
             log.status("Idle")
         }
